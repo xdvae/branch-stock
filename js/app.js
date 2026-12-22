@@ -170,7 +170,7 @@
   /* ---------- history ---------- */
   function historyPage() {
     const all = Object.keys(days()).filter(d => peek(d).closing || Object.keys(peek(d).avail).length).sort().reverse();
-    main.innerHTML = `<div class="head first"><h1>History</h1></div>${all.length ? `<div class="sheet"><ul class="list">${all.map(d => {
+    main.innerHTML = `<h1 class="vh">History</h1>${all.length ? `<div class="sheet"><ul class="list">${all.map(d => {
       const x = peek(d), miss = C.table(S, S.branch, d).filter(r => r.gap < 0).length;
       return `<li><a class="day" href="#/day/${d}"><b>${long(d)}</b><span class="soft">${x.closing ? `${num(soldQty(x))} sold` : ''}</span><span class="push row">${miss ? `<span class="tag bad">${miss} missing</span>` : ''}<span class="tag ${x.closing ? '' : 'wait'}">${x.closing ? 'Closed' : 'Not finished'}</span></span></a></li>`;
     }).join('')}</ul></div>` : '<div class="card"><p>No days yet. Start with today\'s opening stock.</p></div>'}`;
@@ -180,7 +180,7 @@
   const noUses = r => !r.uses.flat().length && !r.fine;
   function menuPage() {
     const c = S.recipes.filter(r => r.check).length, n = S.recipes.filter(noUses).length; if (ui.only === 'check' && !c) ui.only = 'all';
-    main.innerHTML = `<div class="head first"><div><h1>Menu</h1><p>What one of each dish takes off the stock.</p></div><button class="btn push" data-a="new-dish">Add a dish</button></div>
+    main.innerHTML = `<h1 class="vh">Menu</h1><div class="head first"><div><p>What one of each dish takes off the stock.</p></div><button class="btn push" data-a="new-dish">Add a dish</button></div>
       <div class="row"><input type="search" id="q" data-k="q" placeholder="Search dishes or ingredients" value="${esc(ui.q)}" aria-label="Search" style="flex:1 1 260px"><select id="only" data-k="only" aria-label="Show"><option value="all">All ${S.recipes.length} dishes</option><option value="check" ${ui.only === 'check' ? 'selected' : ''}>Please check (${c})</option><option value="none" ${ui.only === 'none' ? 'selected' : ''}>No ingredients (${n})</option></select></div><div id="menu"></div>`;
     paintMenu();
   }
@@ -193,7 +193,7 @@
 
   /* ---------- settings ---------- */
   function settingsPage() {
-    main.innerHTML = `<div class="head first"><h1>Settings</h1></div>
+    main.innerHTML = `<h1 class="vh">Settings</h1>
       <section><h2>App updates</h2><div class="card" style="margin-top:12px" id="updates">${updateCard()}</div></section>
       <section class="block"><h2>Backup</h2><div class="card" style="margin-top:12px"><p>Everything saves by itself, on this device only. Download a backup every week.</p><div class="row" style="margin-top:14px"><button class="btn main" data-a="backup">Download backup</button><button class="btn" data-a="restore">Restore a backup</button><span class="soft">${S.lastBackup ? `Last one: ${short(S.lastBackup)}` : 'None yet'}</span></div></div></section>
       <section class="block"><h2>Branches</h2><div class="sheet"><ul class="list">${S.branches.map(b => `<li class="row"><b>${esc(b.name)}</b><button class="link push" data-ren="${b.id}">Rename</button><button class="link danger" data-delb="${b.id}">Delete</button></li>`).join('') || '<li class="soft">No branches yet.</li>'}</ul></div><p style="margin-top:12px"><button class="btn" data-a="add-branch">Add a branch</button></p></section>

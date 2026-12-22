@@ -72,7 +72,7 @@ label.f{display:grid;gap:6px;font-weight:620}label.f>*{font-weight:400}
 
 /* steps */
 .head{display:flex;align-items:end;gap:16px 24px;flex-wrap:wrap;margin:26px 0 18px}
-.head.first{margin-top:4px}
+.head.first{margin-top:4px;align-items:center}
 .head p{margin-top:4px;color:var(--soft)}
 .steps{list-style:none;display:flex;gap:0;margin:22px 0 0;padding:0;background:var(--paper);border:1px solid var(--line);border-radius:12px;overflow:hidden}
 .steps li{flex:1;display:flex}

@@ -47,6 +47,10 @@ jobs:
   release:
     needs: test
     runs-on: ubuntu-latest
+    outputs:
+      new: ${{ steps.v.outputs.new }}
+      version: ${{ steps.v.outputs.version }}
+      previous: ${{ steps.v.outputs.previous }}
     steps:
       - uses: actions/checkout@v4
       - id: v
@@ -54,6 +58,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: |
+          echo "previous=$(gh release view --json tagName --jq .tagName 2>/dev/null || true)" >> "$GITHUB_OUTPUT"
           version=$(node -p "require('./package.json').version")
           echo "version=$version" >> "$GITHUB_OUTPUT"
           if gh release view "v$version" >/dev/null 2>&1; then new=false; else new=true; fi
@@ -83,3 +88,30 @@ jobs:
           body_path: docs/release-notes.md
           files: branch-stock.apk
           make_latest: true
+
+  # Update a phone from the last version to this one, by tapping through the app
+  update:
+    needs: release
+    if: needs.release.outputs.new == 'true' && needs.release.outputs.previous != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: gh release download "${{ needs.release.outputs.previous }}" -p branch-stock.apk -O previous.apk
+        env: { GH_TOKEN: "${{ github.token }}" }
+      - name: Let the emulator use the hardware
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          script: node test/update.mjs previous.apk ${{ needs.release.outputs.version }}
+      - name: Show screenshots
+        if: always()
+        run: sudo apt-get install -y -qq imagemagick >/dev/null; for f in shots/*.png; do echo "SHOT $(basename $f .png) $(convert $f -resize 400x -quality 60 jpg:- | base64 -w0)"; done
