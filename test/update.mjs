@@ -22,7 +22,8 @@ adb('install', '-r', apk); console.log('Installed', version());
 sh(`appops set ${PKG} REQUEST_INSTALL_PACKAGES allow`);
 sh(`am start -W -n ${PKG}/.MainActivity`);
 await tap(/^Add a branch$/); await find(/^Name$/); sh('input text Keepme'); await wait(500); await tap(/^Add branch$/); await find(/Keepme/);
-sh('input keyevent 4'); await wait(800); sh('input keyevent 4');
+sh('input keyevent 4'); await wait(1200);
+if (!screen().some(n => /^Settings$/.test(n.text))) sh('input keyevent 4');    // the first one may only have closed the keyboard
 await tap(/^Settings$/); await tap(/^Check for updates$/).catch(() => {}); await find(/^Update now$/); shot('found'); await tap(/^Update now$/);
 await tap(/^Update$/i); shot('installing');
 const end = Date.now() + 120000; while (version() !== want && Date.now() < end) await wait(1000);
