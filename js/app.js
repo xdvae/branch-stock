@@ -99,12 +99,21 @@
   }
 
   /* ---------- 1. opening stock ---------- */
-  const gapText = (gap, unit) => (gap === 0 ? '<span class="gap ok">Matches last closing</span>' : `<span class="gap ${gap < 0 ? 'red' : 'amber'}">${num(Math.abs(gap))} ${esc(unit)} ${gap < 0 ? 'missing' : 'extra'}</span>`);
+  const signed = n => (n > 0 ? '+' : '-') + num(Math.abs(n));
+  const gapText = (gap, unit) => (gap === 0 ? '<span class="gap soft">Matches</span>' : `<span class="gap ${gap < 0 ? 'red' : 'green'}">${signed(gap)} ${esc(unit)} ${gap < 0 ? 'missing' : 'extra'}</span>`);
+  // The morning count against the last closing: missing in red, extra in green, and the Excel of it
+  function matchCard(d, withExcel) {
+    const prev = C.before(S, S.branch, d), rows = C.table(S, S.branch, d).filter(r => r.gap != null); if (!prev || !rows.length) return '';
+    const miss = rows.filter(r => r.gap < 0), more = rows.filter(r => r.gap > 0), list = (l, c) => `<ul>${l.map(r => `<li><span>${esc(r.item.name)}</span><b class="${c}">${signed(r.gap)} ${esc(r.item.unit)}</b></li>`).join('')}</ul>`;
+    return `<section class="card match"><div class="row"><div><h2>${miss.length || more.length ? 'Stock check' : 'Everything matches'}</h2><p class="soft">Compared with the closing stock of ${short(prev.date)}.</p></div>${withExcel ? `<button class="btn push" data-a="excel">${I.down}Download Excel</button>` : ''}</div>
+      ${miss.length ? `<h3 class="red">${miss.length} missing</h3>${list(miss, 'red')}` : ''}${more.length ? `<h3 class="green">${more.length} extra</h3>${list(more, 'green')}` : ''}</section>`;
+  }
   function openingStep(d) {
     const rows = C.table(S, S.branch, d), prev = C.before(S, S.branch, d);
     const box = (f, r) => `<input data-f="${f}" data-i="${r.item.id}" data-k="${f}-${r.item.id}" value="${(f === 'avail' ? r.avail : r.add) == null ? '' : f === 'avail' ? r.avail : r.add}" placeholder="0" inputmode="tel" autocomplete="off" enterkeyhint="next" aria-label="${esc(r.item.name)}, ${f === 'avail' ? 'available' : 'new stock'}">`;
     return `<div class="head"><div><h1>${long(d)}</h1><p>${prev ? `Count what is there. Each amount is checked against the closing stock of ${short(prev.date)}.` : 'Type what is available, and any new stock that came in.'}</p></div></div>
       <div class="sheet"><table><thead><tr><th>Item</th><th>Available</th><th>New stock</th></tr></thead><tbody>${rows.map(r => `<tr><td><b>${esc(r.item.name)}</b> <span class="unit">${esc(r.item.unit)}</span><span data-gap="${r.item.id}">${r.gap == null ? '' : gapText(r.gap, r.item.unit)}</span></td><td>${box('avail', r)}</td><td>${box('add', r)}</td></tr>`).join('')}</tbody></table></div>
+      <div id="match">${matchCard(d, true)}</div>
       <div class="act"><span id="count"></span><div class="meter"><span id="bar"></span></div><button class="btn main big" data-a="calculate">Calculate</button></div>`;
   }
   function paintProgress() {
@@ -120,6 +129,7 @@
       <input type="search" id="find" data-k="find" placeholder="Find a dish" value="${esc(ui.find)}" aria-label="Find a dish" style="width:100%;margin-bottom:14px"><div id="hand"></div>
       <div class="act"><span id="handsum"></span><button class="btn main big" data-a="close-day">Show closing stock</button></div>`;
     return `<div class="head"><div><h1>What sold on ${short(d)}</h1><p>The app takes the ingredients of every dish sold off your stock.</p></div></div>
+      ${matchCard(d, true)}
       ${day.sales.length ? `<div class="note good"><h3>${plural(soldQty(day), 'item')} sold is already in</h3><p>Uploading another report replaces it.</p></div>` : ''}
       <div class="up" id="drop">${I.up('big')}<h2>Upload the sold report</h2><p class="soft">The Excel file from the billing system. Drop it here or choose it.</p><button class="btn main big" data-a="upload">Choose file</button></div>
       <p class="or"><button class="link" data-a="hand">${day.sales.length ? 'Change the amounts by hand' : 'No report? Type the amounts by hand'}</button></p>
@@ -149,18 +159,16 @@
 
   /* ---------- 3. closing stock ---------- */
   function closingStep(d) {
-    const day = peek(d), rows = C.table(S, S.branch, d), prev = C.before(S, S.branch, d), miss = rows.filter(r => r.gap < 0), extra = rows.filter(r => r.gap > 0), below = rows.filter(r => r.closing < 0);
+    const day = peek(d), rows = C.table(S, S.branch, d), below = rows.filter(r => r.closing < 0);
     const now = C.calculate(S, day), stale = rows.some(r => (now.used[r.item.id] || 0) !== r.used);
     const none = [...new Set(day.sales.map(s => recipe(s.recipe)).filter(r => r && !r.uses.flat().length).map(r => r.name))];
     const doubt = day.sales.map(x => [recipe(x.recipe), x.qty]).filter(x => x[0] && x[0].check);
     const off = Object.entries(C.usage(S, day.sales)).filter(([id]) => item(id).off);
-    const list = (l, f) => `<ul>${l.map(r => `<li><span>${esc(r.item.name)}</span><b>${f(r)}</b></li>`).join('')}</ul>`;
     return `<div class="head"><div><h1>Closing stock, ${short(d)}</h1><p>${plural(soldQty(day), 'item')} sold. ${day.blind ? 'The report has no branch or date inside, so make sure it was the right file.' : 'Saved, and it will be checked against the next count.'}</p></div><button class="btn main push" data-a="excel">${I.down}Download Excel</button></div>
       ${(day.warn || []).map(w => `<div class="note"><p>${esc(w)}</p></div>`).join('')}
       ${stale ? '<div class="note row"><p>The menu has changed since this was calculated.</p><button class="btn push" data-a="close-day">Calculate again</button></div>' : ''}
       ${doubt.length ? `<div class="card doubt"><h3>${plural(doubt.length, 'recipe')} to confirm</h3><p class="soft">These were sold, but their recipe looks incomplete. Until you confirm, the closing stock can be wrong.</p>${doubt.map(([r, q]) => `<div><p><b>${esc(r.name)}</b> <span class="soft">${num(q)} sold. Now takes: ${uses(r.uses.flat().length ? r.uses[0] : [])}</span></p>${checkNote(r)}</div>`).join('')}</div>` : ''}
-      ${miss.length ? `<div class="note bad"><h3 class="red">${plural(miss.length, 'item')} missing since ${short(prev.date)}</h3><p>The morning count was lower than that day's closing stock.</p>${list(miss, r => amt(r.item.id, -r.gap))}</div>` : prev && rows.some(r => r.gap === 0) && !extra.length ? `<div class="note good"><p><b>Nothing missing.</b> The morning count matched the closing stock of ${short(prev.date)}.</p></div>` : ''}
-      ${extra.length ? `<div class="note"><h3>${plural(extra.length, 'item')} more than expected</h3><p>The morning count was higher than the closing stock of ${short(prev.date)}. New stock may have been counted as available.</p>${list(extra, r => amt(r.item.id, r.gap))}</div>` : ''}
+      ${matchCard(d, false)}
       ${below.length ? `<div class="note bad"><h3 class="red">${plural(below.length, 'item')} below zero</h3><p>The dishes sold need more than there was. Check the count, the new stock, or the recipe.</p></div>` : ''}
       <div class="sheet"><table><thead><tr><th>Item</th><th class="lg">Available</th><th class="lg">New stock</th><th class="lg">Total</th><th>Used</th><th>Closing stock</th></tr></thead><tbody>${rows.map(r => `<tr><td><b>${esc(r.item.name)}</b> <span class="unit">${esc(r.item.unit)}</span><span class="sm">${num(r.avail || 0)}${r.add ? ` + ${num(r.add)} new` : ''}</span></td><td class="lg">${num(r.avail || 0)}</td><td class="lg">${r.add ? num(r.add) : '<span class="soft">0</span>'}</td><td class="lg">${num(r.total || 0)}</td>
         <td>${r.used ? `<button class="usedbtn" data-used="${r.item.id}" aria-label="${num(r.used)} used, show dishes">${num(r.used)}</button>` : '<span class="soft">0</span>'}</td><td class="close ${r.closing < 0 ? 'red' : ''}">${num(r.closing)}</td></tr>`).join('')}</tbody></table></div>
@@ -319,8 +327,8 @@
     const d = ui.date, day = peek(d), prev = C.before(S, S.branch, d);
     const sold = day.sales.map(s => { const r = recipe(s.recipe); return { name: r ? r.name : 'Deleted dish', size: r && r.sizes.length > 1 ? r.sizes[s.size] : '', qty: s.qty }; });
     const full = x => toDate(x).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-    const wb = Excel.dayWorkbook(ExcelJS, { branch: branchName(), date: full(d), prevDate: prev && full(prev.date), rows: C.table(S, S.branch, d), sold });
-    download(`${branchName().replace(/[^\w -]/g, '') || 'Branch'} stock ${d}.xlsx`, new Blob([await wb.xlsx.writeBuffer()], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    const wb = Excel.dayWorkbook(ExcelJS, { branch: branchName(), date: full(d), prevDate: prev && full(prev.date), closed: !!day.closing, rows: C.table(S, S.branch, d), sold });
+    download(`${branchName().replace(/[^\w -]/g, '') || 'Branch'} ${day.closing ? 'stock' : 'stock check'} ${d}.xlsx`, new Blob([await wb.xlsx.writeBuffer()], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
   }
   async function download(name, blob) {
     if (native) {
@@ -431,7 +439,7 @@
       const it = item(d.i), v = C.amountIn(el.value, it.unit), o = dayOf(ui.date)[d.f];
       if (el.value.trim() && (v == null || v < 0)) { toast(`Type an amount in ${it.unit === 'pcs' ? 'pieces' : it.unit}, like ${it.unit === 'pcs' ? '25' : '500 or 250+44'}.`); el.value = o[d.i] == null ? '' : o[d.i]; el.dispatchEvent(new Event('input', { bubbles: true })); return; }
       if (v == null) delete o[d.i]; else o[d.i] = v;
-      el.value = v == null ? '' : v; if (peek(ui.date).closing) finish(ui.date); paintProgress(); save();
+      el.value = v == null ? '' : v; if (peek(ui.date).closing) finish(ui.date); paintProgress(); const mc = $('#match'); if (mc) mc.innerHTML = matchCard(ui.date, true); save();
     }
     else if (d.sold) {
       const day = dayOf(ui.date), v = el.value.trim() ? C.toNum(el.value) : 0, z = +d.z;

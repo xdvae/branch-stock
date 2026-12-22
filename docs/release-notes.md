@@ -1,3 +1,3 @@
-- Reads the Item report too, not only the Order type wise report
-- If a report has a new layout, the app asks which column is which, once
-- The closing page shows dishes sold whose recipe still needs confirming
+- Stock check: next morning's count shows extra in green (+2) and missing in red (-1)
+- Download that check as Excel right after counting, before adding what sold
+- The closing Excel has the same Difference column, in the same colours

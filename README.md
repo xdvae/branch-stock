@@ -2,7 +2,7 @@
 
 Daily stock for each branch, as an Android app and a web page. Home lists the branches. Open one, pick the day, then three steps:
 
-1. **Opening stock**: type Available and New stock for the 42 items, press Calculate. From the second day on, each Available is checked against the last closing stock and shows what is missing.
+1. **Opening stock**: type Available and New stock for the 42 items, press Calculate. From the second day on, each Available is checked against the last closing stock and shows extra in green (+2) and missing in red (-1). That check can be downloaded as Excel straight away.
 2. **Sold**: upload the billing system's Order Type Wise Item Report, or type the amounts by hand.
 3. **Closing stock**: available + new - (dishes sold x their ingredients). Saved for the day, and downloadable as a formatted Excel file.
 

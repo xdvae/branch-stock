@@ -97,13 +97,22 @@ test('questions are asked once, then remembered', () => {
   s.aliases[C.norm('Extra Steamed Chicken')] = { recipe: rec(s, 'Extra Steamed Chicken'), size: 1 }; s.aliases[C.norm('Dragon Zinger')] = { skip: true };
   r = C.resolve(s, lines); eq([r.ask.length, r.left.length, r.sales.length], [0, 1, 2]); eq(C.usage(s, r.sales)['chicken-steam'].qty, 200);
 });
-test('Excel file: her columns, working formulas', async () => {
+test('Excel: extra is a green plus, missing a red minus, before and after closing', async () => {
   const ExcelJS = require('../vendor/exceljs.min.js'), { dayWorkbook } = require('../js/excel.js'), s = S();
-  D(s, '2026-01-01', { avail: { paneer: 1000 }, sales: [{ recipe: rec(s, 'Fresh Paneer Bowl'), size: 0, qty: 4 }] }); D(s, '2026-01-02', { avail: { paneer: 580 } });
-  const buf = await dayWorkbook(ExcelJS, { branch: 'B', date: 'Friday', prevDate: 'Thursday', rows: C.table(s, 'b', '2026-01-02'), sold: [{ name: 'X', size: 'Half', qty: 2 }] }).xlsx.writeBuffer();
-  const wb = new ExcelJS.Workbook(); await wb.xlsx.load(buf); const ws = wb.getWorksheet('Stock');
-  eq(ws.getRow(4).values.slice(1), ['ITEM', 'UNIT', 'IN STOCK', 'NEW STOCK', 'TOTAL', 'USED', 'REMAINING', 'LAST CLOSING', 'DIFFERENCE']);
-  eq([ws.getCell('A23').value, ws.getCell('E23').value.formula, ws.getCell('I23').value.result, ws.rowCount >= 46], ['Paneer', 'C23+D23', -20, true]);
+  D(s, '2026-01-01', { avail: { paneer: 1000, burger: 10, mint: 1500 }, sales: [{ recipe: rec(s, 'Fresh Paneer Bowl'), size: 0, qty: 4 }] });
+  s.days.b['2026-01-02'] = { avail: { paneer: 580, burger: 12, mint: 1500 }, add: { paneer: 1000 }, sales: [] };
+  const make = async (closed, prevDate = 'Thursday') => { const buf = await dayWorkbook(ExcelJS, { branch: 'B', date: 'Friday', prevDate, closed, rows: C.table(s, 'b', '2026-01-02'), sold: [{ name: 'X', size: 'Half', qty: 2 }] }).xlsx.writeBuffer(), wb = new ExcelJS.Workbook(); await wb.xlsx.load(buf); return wb; };
+  const heads = w => w.getWorksheet('Stock').getRow(4).values.slice(1), row = (w, n) => { const x = w.getWorksheet('Stock'); for (let r = 5; r < 60; r++) if (x.getCell(r, 1).value === n) return x.getRow(r); };
+  let w = await make(false);
+  eq(heads(w), ['ITEM', 'UNIT', 'LAST CLOSING', 'IN STOCK', 'DIFFERENCE', 'NEW STOCK', 'TOTAL']); eq(w.worksheets.length, 1);
+  const p = row(w, 'Paneer'), b = row(w, 'Burger bread'), i = row(w, 'Irish');
+  eq([p.getCell(5).value.formula, p.getCell(5).value.result, p.getCell(5).font.color.argb, p.getCell(5).numFmt], [`D${p.number}-C${p.number}`, -20, 'FFB42318', '+#,##0;-#,##0;0']);
+  eq([b.getCell(5).value.result, b.getCell(5).font.color.argb, p.getCell(7).value.result], [2, 'FF11703F', 1580]);
+  eq([row(w, 'Mint').getCell(5).value.result || 0, i.getCell(4).value || null, i.getCell(5).value || null], [0, null, null]);      // matches; not counted stays empty
+  D(s, '2026-01-02', s.days.b['2026-01-02']); w = await make(true);
+  eq(heads(w), ['ITEM', 'UNIT', 'LAST CLOSING', 'IN STOCK', 'DIFFERENCE', 'NEW STOCK', 'TOTAL', 'USED', 'REMAINING']); const q = row(w, 'Paneer');
+  eq([q.getCell(9).value.formula, q.getCell(9).value.result, w.worksheets.length], [`G${q.number}-H${q.number}`, 1580, 2]);
+  eq(heads(await make(true, null)), ['ITEM', 'UNIT', 'IN STOCK', 'NEW STOCK', 'TOTAL', 'USED', 'REMAINING']);
 });
 test('updates: only a newer, finished release with an APK counts', () => {
   const rel = (tag, o) => ({ tag_name: tag, body: '## New\n- Faster\n', assets: [{ name: 'branch-stock.apk', browser_download_url: 'https://github.com/x', digest: 'sha256:ab' }], ...o });
