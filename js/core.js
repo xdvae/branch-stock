@@ -171,8 +171,8 @@
   }
   const near = (a, b) => a === b || a + 's' === b || b + 's' === a || (Math.min(a.length, b.length) >= 5 && lev(a, b) <= (Math.min(a.length, b.length) >= 8 ? 2 : 1));
   const FILLER = new Set(['and', 'the', 'with', 'of', 'a']);
-  const FIX = { pesi: 'peri', veggies: 'veggie' };
-  const words = s => norm(s).split(' ').filter(w => w && !FILLER.has(w)).map(w => FIX[w] || w);
+  const FIX = { pesi: 'peri', margareta: 'margherita', veggies: 'veggie' };
+  const words = s => norm(s).replace(/\bmilk shake(s?)\b/g, 'milkshake$1').split(' ').filter(w => w && !FILLER.has(w)).map(w => FIX[w] || w);
 
   const KINDS = ['sandwich', 'salad', 'bowl', 'pizza', 'burger', 'shake', 'milkshake', 'smoothie', 'juice', 'coffee', 'pasta', 'fries', 'combo'];
 
@@ -227,8 +227,8 @@
 
   const H = {
     name: /^(menu )?(item|items|dish|dishes|product|products|particular|particulars|menu|description)( name| names)?$|^menu item|^name$/,
-    qty: /qty|quantity|^sold$|^count$|^nos?$|units|pcs|orders|^sale$|^sales$/,
-    size: /^(size|variant|variation|portion|size variant|serving|type)$/,
+    qty: /qty|quantity|\bsold\b|^count$|^nos?$|units|pcs|orders|^sale$|^sales$/,
+    size: /^(size|variant|variation|variation name|variant name|portion|size variant|serving|type)$/,
     money: /amount|price|rate|value|revenue|₹|\brs\b|cost/,
   };
 
@@ -263,46 +263,61 @@
     return out.concat([...extras.values()]);
   }
 
-  // Rows of a sheet -> [{ name, size, qty }]. `.total` is the report's own total, to check against.
-  function parseSales(rows, state) {
-    rows = rows.filter(r => r && r.some(v => v != null && String(v).trim() !== ''));
-    const known = (() => { const m = makeMatcher(state); return v => typeof v === 'string' && /[a-z]{3}/i.test(v) && !!m(v).recipe; })();
-    let start = 0, c = null;
-    for (let i = 0; i < Math.min(rows.length, 30) && !c; i++) {
+  const filled = rows => rows.filter(r => r && r.some(v => v != null && String(v).trim() !== ''));
+
+  // Which columns hold the dish, how many sold, and the size. null when the headings don't say.
+  function findColumns(rows) {
+    rows = filled(rows);
+    for (let i = 0; i < Math.min(rows.length, 30); i++) {
       let h = rows[i].map(norm);
       const name = h.findIndex(x => H.name.test(x));
       if (name < 0) continue;
       // Two-row heading: order types on top, Qty / Price / Total underneath
       const under = rows[i + 1], two = under && !norm(under[name]) && under.map(norm).some(x => H.qty.test(x));
       if (two) h = Array.from({ length: Math.max(h.length, under.length) }, (_, k) => (k === name ? h[k] : norm(under[k])));
+      const start = i + (two ? 2 : 1);
       const lo = h.findIndex(x => /^(half|small)( qty| quantity| sold)?$/.test(x)), hi = h.findIndex(x => /^(full|large)( qty| quantity| sold)?$/.test(x));
-      const cols = h.map((x, k) => k).filter(k => k !== name && H.qty.test(h[k]) && !(H.money.test(h[k])));
+      if (lo >= 0 && hi >= 0) return { name, lo, hi, start };
+      const cols = h.map((x, k) => k).filter(k => k !== name && H.qty.test(h[k]) && !H.money.test(h[k]));
       const all = cols.find(k => /^total (sold|qty|quantity)|^(sold|qty|quantity) total/.test(h[k]));
-      if (lo >= 0 && hi >= 0) c = { name, lo, hi };
-      else if (cols.length) c = { name, qty: all != null ? [all] : two ? cols : [cols[0]], size: h.findIndex((x, k) => k !== name && H.size.test(x)) };
-      if (c) start = i + (two ? 2 : 1);
+      if (cols.length) return { name, qty: all != null ? [all] : two ? cols : [cols[0]], size: h.findIndex((x, k) => k !== name && H.size.test(x)), start };
     }
-    if (!c) {                       // no headings: names are the column that looks like the menu, amounts the first number column after it
-      const width = Math.max(0, ...rows.map(r => r.length)), body = rows.slice(0, 40);
-      const score = f => Array.from({ length: width }, (_, k) => body.filter(r => f(r[k])).length);
-      const names = score(known), name = names.indexOf(Math.max(...names, 0));
-      if (!width || !names[name]) return [];
-      const nums = score(v => toNum(v) != null).map((n, k) => (k === name ? 0 : n));
-      let qty = nums.findIndex((n, k) => k > name && n >= names[name] * 0.6);
-      if (qty < 0) qty = nums.findIndex(n => n >= names[name] * 0.6);
-      if (qty < 0) return [];
-      const size = Array.from({ length: width }, (_, k) => k).find(k => k !== name && k !== qty && body.filter(r => typeof r[k] === 'string' && norm(r[k]) in SIZE_TOKENS).length > 0);
-      c = { name, qty: [qty], size: size == null ? -1 : size };
+    return null;
+  }
+
+  // For a layout nobody has seen before: its columns with a few examples, for the person to choose from,
+  // and a key so the choice is remembered for the next file with the same headings.
+  function describe(rows, state) {
+    rows = filled(rows);
+    const match = makeMatcher(state), text = v => typeof v === 'string' && /[a-z]{3}/i.test(v), width = Math.max(0, ...rows.map(r => r.length));
+    const head = Math.max(0, rows.slice(0, 30).findIndex(r => r.filter(text).length >= 2 && !r.some(v => toNum(v) != null)));
+    const body = rows.slice(head, head + 40), isHead = !rows[head] || !rows[head].some(v => toNum(v) != null), data = isHead ? body.slice(1) : body;
+    const cols = Array.from({ length: width }, (_, k) => ({ k, title: isHead && rows[head] ? String(rows[head][k] == null ? '' : rows[head][k]).trim() : '', eg: data.map(r => r[k]).filter(v => v != null && String(v).trim() !== '').slice(0, 3).map(String),
+      dishes: data.filter(r => text(r[k]) && match(r[k]).recipe).length, whole: data.filter(r => { const n = toNum(r[k]); return n != null && n % 1 === 0; }).length })).filter(x => x.eg.length);
+    const name = cols.slice().sort((a, b) => b.dishes - a.dishes)[0];
+    return { cols, name: name && name.dishes ? name.k : null, start: isHead ? head + 1 : head, key: cols.map(x => norm(x.title) || '#' + x.k).join('|') };
+  }
+
+  // Rows of a sheet -> [{ name, size, qty }]. `.total` is the report's own total, to check against.
+  function parseSales(rows, state, chosen) {
+    rows = filled(rows);
+    let c = chosen || findColumns(rows);
+    if (!c) {
+      const known = (state.layouts || {})[describe(rows, state).key];
+      if (!known) return [];
+      c = { ...known, start: describe(rows, state).start };
     }
-    const out = [], sum = r => { const v = c.qty.map(k => toNum(r[k])).filter(isNum); return v.length ? round(v.reduce((a, b) => a + b, 0)) : null; };
+    const out = [], tidy = v => String(v == null ? '' : v).replace(/\s+/g, ' ').trim(), sum = r => { const v = c.qty.map(k => toNum(r[k])).filter(isNum); return v.length ? round(v.reduce((a, b) => a + b, 0)) : null; };
     let total = null;
-    for (const r of rows.slice(start)) {
-      const name = String(r[c.name] == null ? '' : r[c.name]).trim();
+    for (const r of rows.slice(c.start)) {
+      const name = tidy(r[c.name]);
       if (/^(grand )?total/i.test(name) && c.qty) total = sum(r);
       if (!name || /^(grand |sub )?total/i.test(name)) continue;
-      const push = (q, size) => { const n = toNum(q); if (n != null && n > 0) out.push({ name, size, qty: n }); };
-      if (c.lo != null) { push(r[c.lo], 'half'); push(r[c.hi], 'full'); }
-      else push(sum(r), c.size >= 0 ? String(r[c.size] == null ? '' : r[c.size]) : '');
+      const push = (n, size, q) => { q = toNum(q); if (q != null && q > 0) out.push({ name: n, size, qty: q }); };
+      if (c.lo != null) { push(name, 'half', r[c.lo]); push(name, 'full', r[c.hi]); continue; }
+      const size = c.size >= 0 ? tidy(r[c.size]) : '';
+      // A variation column can repeat the whole name: "Corn Delite Pizza" / "Corn Delite Pizza (Small)"
+      if (size && norm(size).startsWith(norm(name))) push(size, '', sum(r)); else push(name, size, sum(r));
     }
     out.total = total;
     return out;
@@ -379,6 +394,6 @@
     return { version: a.join('.'), url: apk.browser_download_url, sha256: String(apk.digest || '').replace(/^sha256:/, ''), notes: String(release.body || '').split(/\r?\n/).map(l => l.replace(/^\s*[-*#]+\s*/, '').trim()).filter(Boolean).slice(0, 12) };
   }
 
-  const api = { newer, norm, toNum, round, slug, amountIn, isTracker, parseTracker, mergeRecipes, isStock, parseSales, salesMeta, splitExtras, makeMatcher, usage, resolve, addSale, listed, before, calculate, table };
+  const api = { newer, norm, toNum, round, slug, amountIn, isTracker, parseTracker, mergeRecipes, isStock, findColumns, describe, parseSales, salesMeta, splitExtras, makeMatcher, usage, resolve, addSale, listed, before, calculate, table };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Core = api;
 })(typeof self !== 'undefined' ? self : this);

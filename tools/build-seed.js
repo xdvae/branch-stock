@@ -38,6 +38,8 @@ const choc = 'The tracker lists grilled bread for this chocolate, which looks li
 
 // Names the billing report uses that differ from the menu
 const ALIASES = {
+  'farm house': { recipe: 'M-144', size: null },            // sold at 299 under Combo: the large special offer
+  'rice meal and orange': { recipe: 'M-146', size: null },  // 229, the combo with orange juice
   'olive oil roasted chicken breast sandwich regular': { recipe: 'M-075', size: 1 },
   'fresh paneer bowl burger': { recipe: 'M-083', size: null },
   'cold coffee cold coffees half': { recipe: 'M-045', size: null },

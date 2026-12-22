@@ -1,2 +1,3 @@
-- Checking for updates now works on every network, including busy mobile data
-- Number keyboard when counting stock, with + for amounts like 250+44
+- Reads the Item report too, not only the Order type wise report
+- If a report has a new layout, the app asks which column is which, once
+- The closing page shows dishes sold whose recipe still needs confirming

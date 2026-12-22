@@ -152,11 +152,13 @@
     const day = peek(d), rows = C.table(S, S.branch, d), prev = C.before(S, S.branch, d), miss = rows.filter(r => r.gap < 0), extra = rows.filter(r => r.gap > 0), below = rows.filter(r => r.closing < 0);
     const now = C.calculate(S, day), stale = rows.some(r => (now.used[r.item.id] || 0) !== r.used);
     const none = [...new Set(day.sales.map(s => recipe(s.recipe)).filter(r => r && !r.uses.flat().length).map(r => r.name))];
+    const doubt = day.sales.map(x => [recipe(x.recipe), x.qty]).filter(x => x[0] && x[0].check);
     const off = Object.entries(C.usage(S, day.sales)).filter(([id]) => item(id).off);
     const list = (l, f) => `<ul>${l.map(r => `<li><span>${esc(r.item.name)}</span><b>${f(r)}</b></li>`).join('')}</ul>`;
-    return `<div class="head"><div><h1>Closing stock, ${short(d)}</h1><p>${plural(soldQty(day), 'item')} sold. Saved, and it will be checked against the next count.</p></div><button class="btn main push" data-a="excel">${I.down}Download Excel</button></div>
+    return `<div class="head"><div><h1>Closing stock, ${short(d)}</h1><p>${plural(soldQty(day), 'item')} sold. ${day.blind ? 'The report has no branch or date inside, so make sure it was the right file.' : 'Saved, and it will be checked against the next count.'}</p></div><button class="btn main push" data-a="excel">${I.down}Download Excel</button></div>
       ${(day.warn || []).map(w => `<div class="note"><p>${esc(w)}</p></div>`).join('')}
       ${stale ? '<div class="note row"><p>The menu has changed since this was calculated.</p><button class="btn push" data-a="close-day">Calculate again</button></div>' : ''}
+      ${doubt.length ? `<div class="card doubt"><h3>${plural(doubt.length, 'recipe')} to confirm</h3><p class="soft">These were sold, but their recipe looks incomplete. Until you confirm, the closing stock can be wrong.</p>${doubt.map(([r, q]) => `<div><p><b>${esc(r.name)}</b> <span class="soft">${num(q)} sold. Now takes: ${uses(r.uses.flat().length ? r.uses[0] : [])}</span></p>${checkNote(r)}</div>`).join('')}</div>` : ''}
       ${miss.length ? `<div class="note bad"><h3 class="red">${plural(miss.length, 'item')} missing since ${short(prev.date)}</h3><p>The morning count was lower than that day's closing stock.</p>${list(miss, r => amt(r.item.id, -r.gap))}</div>` : prev && rows.some(r => r.gap === 0) && !extra.length ? `<div class="note good"><p><b>Nothing missing.</b> The morning count matched the closing stock of ${short(prev.date)}.</p></div>` : ''}
       ${extra.length ? `<div class="note"><h3>${plural(extra.length, 'item')} more than expected</h3><p>The morning count was higher than the closing stock of ${short(prev.date)}. New stock may have been counted as available.</p>${list(extra, r => amt(r.item.id, r.gap))}</div>` : ''}
       ${below.length ? `<div class="note bad"><h3 class="red">${plural(below.length, 'item')} below zero</h3><p>The dishes sold need more than there was. Check the count, the new stock, or the recipe.</p></div>` : ''}
@@ -184,11 +186,12 @@
       <div class="row"><input type="search" id="q" data-k="q" placeholder="Search dishes or ingredients" value="${esc(ui.q)}" aria-label="Search" style="flex:1 1 260px"><select id="only" data-k="only" aria-label="Show"><option value="all">All ${S.recipes.length} dishes</option><option value="check" ${ui.only === 'check' ? 'selected' : ''}>Please check (${c})</option><option value="none" ${ui.only === 'none' ? 'selected' : ''}>No ingredients (${n})</option></select></div><div id="menu"></div>`;
     paintMenu();
   }
+  const checkNote = r => `${r.check ? `<div class="note"><p>${esc(r.check.why)}${r.check.uses ? `<br><b>Suggested:</b> ${usesText(r.check.sizes, r.check.uses)}` : ''}</p><div class="row" style="margin-top:8px">${r.check.uses ? `<button class="btn" data-accept="${r.id}">Use suggestion</button>` : `<button class="btn" data-dishedit="${r.id}">Edit amounts</button>`}<button class="link" data-keep="${r.id}">It's right as it is</button></div></div>` : ''}`;
   function paintMenu() {
     const q = C.norm(ui.q), cats = new Map();
     S.recipes.filter(r => (ui.only === 'all' || (ui.only === 'check' ? r.check : noUses(r))) && (!q || C.norm(r.name + ' ' + r.uses.flat().map(l => item(l.item).name).join(' ')).includes(q))).forEach(r => cats.set(r.category, (cats.get(r.category) || []).concat(r)));
     $('#menu').innerHTML = [...cats].map(([c, l]) => `<h3 class="cat">${esc(c || 'Other')}</h3><div class="sheet"><ul class="list">${l.map(r => `<li class="dish"><b>${esc(r.name)}</b><span class="uses ${r.uses.flat().length ? '' : 'soft'}">${r.uses.flat().length ? usesText(r.sizes, r.uses) : 'No ingredients'}</span><button class="link" data-dishedit="${r.id}" aria-label="Edit ${esc(r.name)}">Edit</button>
-      ${r.check ? `<div class="note"><p>${esc(r.check.why)}${r.check.uses ? `<br><b>Suggested:</b> ${usesText(r.check.sizes, r.check.uses)}` : ''}</p><div class="row" style="margin-top:8px">${r.check.uses ? `<button class="btn" data-accept="${r.id}">Use suggestion</button>` : `<button class="btn" data-dishedit="${r.id}">Edit amounts</button>`}<button class="link" data-keep="${r.id}">It's right as it is</button></div></div>` : ''}</li>`).join('')}</ul></div>`).join('') || '<p style="margin-top:20px">No dish matches.</p>';
+      ${checkNote(r)}</li>`).join('')}</ul></div>`).join('') || '<p style="margin-top:20px">No dish matches.</p>';
   }
 
   /* ---------- settings ---------- */
@@ -270,15 +273,31 @@
   async function readReport(file) {
     const sheets = file && await sheetsOf(file); if (!sheets) return;
     if (sheets.some(C.isStock)) return toast('That is the stock sheet. Choose the sold report, the one with Item Name and Qty.');
-    const best = sheets.map(s => ({ rows: C.parseSales(s, S), meta: C.salesMeta(s) })).sort((a, b) => b.rows.length - a.rows.length)[0];
-    if (!best || !best.rows.length) return toast(`No sold dishes found in ${file.name}.`);
+    const best = sheets.map(s => ({ sheet: s, rows: C.parseSales(s, S), meta: C.salesMeta(s) })).sort((a, b) => b.rows.length - a.rows.length)[0];
+    if (!best || !best.rows.length) return pickColumns(sheets);
+    useReport(best);
+  }
+  // A layout the app has never seen: ask which column is which, once
+  function pickColumns(sheets) {
+    const sheet = sheets.slice().sort((a, b) => b.length - a.length)[0], x = sheet && C.describe(sheet, S);
+    if (!x || x.cols.length < 2) return toast('This file has no table of dishes and amounts.');
+    const opts = (sel, none) => `<option value="">${none}</option>${x.cols.map(c => `<option value="${c.k}" ${c.k === sel ? 'selected' : ''}>${esc(c.title || 'Column ' + (c.k + 1))}: ${esc(c.eg.join(', ').slice(0, 60))}</option>`).join('')}`;
+    show(`<div class="dh"><h2>This report is a new kind</h2><p>Show the app which column is which. It remembers this for the next file like it.</p></div><div class="db"><label class="f">Dish name<select id="cn">${opts(x.name, 'Choose')}</select></label><label class="f">How many sold<select id="cq">${opts(null, 'Choose')}</select></label><label class="f">Size (half, full), if it has its own column<select id="cs">${opts(null, 'No size column')}</select></label></div>${foot('Read the report')}`, true, () => {
+      const n = $('#cn').value, q = $('#cq').value, z = $('#cs').value;
+      if (!n) return $('#cn').focus(); if (!q || q === n) { toast('Choose the column with the number sold.'); return $('#cq').focus(); }
+      const layout = { name: +n, qty: [+q], size: z ? +z : -1 }, rows = C.parseSales(sheet, S, { ...layout, start: x.start });
+      if (!rows.length) return toast('No amounts in that column. Choose another one.');
+      (S.layouts = S.layouts || {})[x.key] = layout; close(); save(); useReport({ rows, meta: C.salesMeta(sheet) });
+    });
+  }
+  function useReport(best) {
     const { rows, meta } = best, d = ui.date, br = S.branches.find(b => b.id === S.branch), odd = [];
     const says = meta.outlet || '', same = !says || (br.outlet ? br.outlet === says : ` ${C.norm(says)} `.includes(` ${C.norm(br.name)} `));
     if (!same) odd.push(`It is from <b>${esc(says)}</b>, and you have <b>${esc(br.name)}</b> open.`);
     if (meta.date && meta.date !== d) odd.push(`It is for <b>${long(meta.date)}</b>, and you have <b>${long(d)}</b> open.`);
     const use = () => {
       const day = dayOf(d), sold = C.round(rows.reduce((s, r) => s + r.qty, 0));
-      day.lines = rows.map(r => ({ name: r.name, size: r.size, qty: r.qty })); day.warn = []; day.count = sold;
+      day.lines = rows.map(r => ({ name: r.name, size: r.size, qty: r.qty })); day.warn = []; day.count = sold; day.blind = !meta.date && !says;
       if (rows.total != null && rows.total !== sold) day.warn.push(`The app read ${num(sold)} sold, but the report's own total is ${num(rows.total)}. Something may be missing.`);
       if (meta.to) day.warn.push(`This report runs up to ${long(meta.to)}, so it covers more than one day.`);
       if (says && same) br.outlet = says;
@@ -388,7 +407,7 @@
     else if (d.used) { const u = C.usage(S, peek(ui.date).sales)[d.used] || { from: [] }; show(`<div class="dh"><h2>Where ${esc(item(d.used).name)} went</h2></div><table><thead><tr><th>Dish</th><th>Sold</th><th>Each</th><th>Used</th></tr></thead><tbody>${u.from.map(f => `<tr><td>${esc(f.name)} <span class="soft">${f.size}</span></td><td>${num(f.sold)}</td><td>${num(f.each)}</td><td><b>${num(f.qty)}</b></td></tr>`).join('')}</tbody></table><div class="df"><button class="btn" type="button" data-a="cancel">Close</button></div>`, true); }
     else if (d.share) { native.share(d.share); } else if (d.openfile) { native.open(d.openfile); }
     else if (d.dishedit) editDish(d.dishedit); else if (d.itemedit) editItem(d.itemedit);
-    else if (d.accept) { const r = recipe(d.accept); r.uses = r.check.uses; r.sizes = r.check.sizes; if (!r.uses.flat().length) r.fine = true; delete r.check; save(); render(); }
+    else if (d.accept) { const r = recipe(d.accept); r.uses = r.check.uses; r.sizes = r.check.sizes; if (!r.uses.flat().length) r.fine = true; delete r.check; if (route().page === 'day' && peek(ui.date).closing) finish(ui.date); save(); render(); }
     else if (d.keep) { delete recipe(d.keep).check; save(); render(); }
     else if (d.delline) { draft.lines.splice(+d.delline, 1); paintIngs(); }
     else if (d.ren) { const b = S.branches.find(x => x.id === d.ren); askName('Rename branch', b.name, 'Save', v => { b.name = v; save(); render(); }); }
@@ -461,6 +480,7 @@
   (async () => {
     try { S = await store('readonly', s => s.get(KEY)); } catch (e) { console.error(e); toast("This browser won't let the app save. Use Chrome, not a private window."); }
     if (!S) { S = JSON.parse(JSON.stringify(SEED)); await keepOldMenu(); await save(); }
+    S.aliases = { ...SEED.aliases, ...S.aliases };      // dish names learned in newer versions
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     render();
     if (native) checkUpdate(true);

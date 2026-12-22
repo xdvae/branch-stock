@@ -30,7 +30,6 @@ test('sales layouts: heading rows, half/full columns, no headings, totals', () =
   eq([...C.parseSales([['Branch report'], [], ['S.No', 'Item Name', 'Size', 'Qty Sold', 'Amount'], [1, 'Masala Fries', '', 4, 400], [2, 'Cold Coffee', 'Half', '3', 300], ['', 'Total', '', 7, 700]], s)],
     [{ name: 'Masala Fries', size: '', qty: 4 }, { name: 'Cold Coffee', size: 'Half', qty: 3 }]);
   eq(C.parseSales([['Item', 'Half', 'Full'], ['Cold Coffee', 2, 1], ['Green Tea', 0, 5]], s).map(r => [r.name, r.size, r.qty]), [['Cold Coffee', 'half', 2], ['Cold Coffee', 'full', 1], ['Green Tea', 'full', 5]]);
-  eq(C.parseSales([['Masala Fries', 4], ['Cold Coffee', 2]], s).map(r => r.qty), [4, 2]);
 });
 test('re-importing the tracker keeps edits unless that row changed', () => {
   const s = S(), hdr = ['Item ID', 'Category', 'Subcategory', 'Menu Item Name', 'Size / Variant', 'Type', 'Ingredient 1', 'Half Qty 1', 'Full Qty 1'];
@@ -110,4 +109,27 @@ test('updates: only a newer, finished release with an APK counts', () => {
   const rel = (tag, o) => ({ tag_name: tag, body: '## New\n- Faster\n', assets: [{ name: 'branch-stock.apk', browser_download_url: 'https://github.com/x', digest: 'sha256:ab' }], ...o });
   eq(C.newer(rel('v1.10.0'), '1.9.3'), { version: '1.10.0', url: 'https://github.com/x', sha256: 'ab', notes: ['New', 'Faster'] });
   eq([C.newer(rel('v1.2.0'), '1.2.0'), C.newer(rel('v1.1.9'), '1.2.0'), C.newer(rel('v2.0.0', { assets: [] }), '1.0.0'), C.newer(rel('v2.0.0', { prerelease: true }), '1.0.0'), C.newer(rel('latest'), '1.0.0')], [null, null, null, null, null]);
+});
+// Same layout as the billing system's "Item report", with made-up numbers. SKU must never be read as the amount.
+const ITEMS = [['Item Name', 'Variation Name', 'SKU', 'HSN Code', 'Unit Measure Type', 'Category', 'Items Sold', 'Unit Selling Price', 'Avg Selling Price', 'Gross Sales', 'Refunds', 'Net Sales(Gross Sales - Discount)', 'Taxes', 'Net Total(Net Sales + Taxes)'],
+  ['Burger Combo', null, 372, null, 'count', 'Combo', 7, '119.00', 119, 833, 0, 833, 0, 833],
+  ['Cappuccino Hot Coffee', 'Cappuccino Hot Coffee\n (Half)', 236, null, 'count', 'Hot Coffee', 4, 139, 139, 556, 0, 556, 0, 556],
+  ['Corn Delite Pizza', 'Corn Delite Pizza (Small)', 343, null, 'count', 'Pizza', 2, 199, 199, 398, 0, 398, 0, 398],
+  ['Guava-MILK SHAKES', 'Guava-MILK SHAKES (Half)', 49, null, 'count', 'Shakes', 1, 135, 135, 135, 0, 135, 0, 135],
+  ['Orange-FRESH JUICES', 'Orange-FRESH JUICES (Half)', 100, null, 'count', 'Juices', 2, 135, 135, 270, 0, 270, 0, 270],
+  ['Farm House', null, 367, null, 'count', 'Combo', 3, 299, 299, 897, 0, 897, 0, 897],
+  ['Rice Meal and Orange', null, 368, null, 'count', 'Combo', 1, 229, 229, 229, 0, 229, 0, 229],
+  ['Margareta Pizza', null, 207, null, 'count', 'Pizza', 1, 129, 129, 129, 0, 129, 0, 129]];
+test('item report: Items Sold is the amount, the size comes from the variation', () => {
+  const s = S(), l = C.parseSales(ITEMS, s), r = C.resolve(s, l), nm = x => { const q = s.recipes.find(z => z.id === x.recipe); return [q.name, q.sizes[x.size], x.qty]; };
+  eq(l.map(x => x.qty), [7, 4, 2, 1, 2, 3, 1, 1]);
+  eq(r.sales.map(nm), [['Burger Combo', 'One size', 7], ['Cappuccino Hot Coffee', 'Half', 4], ['Corn Delite Pizza', 'Small', 2], ['Guava Milkshake', 'Half', 1], ['Orange Fresh Juice', 'Half', 2], ['Veg Farmhouse Pizza (Special Offer)', 'One size', 3], ['Rice Meal Combo (with Orange Juice)', 'One size', 1]]);
+  eq(r.ask.map(a => [a.kind, a.name, s.recipes.find(z => z.id === (a.guess || a.recipe)).name]).map(a => a.slice(1)), [['Margareta Pizza', 'Margherita Pizza']]); eq(r.ask[0].kind, 'size');
+  eq(C.salesMeta(ITEMS), { outlet: null, date: null, to: null });
+});
+test('an unknown layout is asked about, never guessed, then remembered', () => {
+  const s = S(), odd = [['Ref', 'Naam', 'Kitna', 'Rate'], [501, 'Masala Fries', 4, 149], [502, 'Cold Coffee', 2, 159]];
+  eq([...C.parseSales(odd, s)], []); const x = C.describe(odd, s); eq([x.name, x.start, x.cols.map(c => c.title)], [1, 1, ['Ref', 'Naam', 'Kitna', 'Rate']]);
+  s.layouts = { [x.key]: { name: 1, qty: [2], size: -1 } }; eq(C.parseSales(odd, s).map(r => [r.name, r.qty]), [['Masala Fries', 4], ['Cold Coffee', 2]]);
+  eq([...C.parseSales([['Masala Fries', 4], ['Cold Coffee', 2]], S())], []); eq(C.describe([['Masala Fries', 4], ['Cold Coffee', 2]], S()).start, 0);
 });

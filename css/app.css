@@ -52,7 +52,7 @@ main{max-width:960px;margin:0 auto;padding:24px 24px 110px;outline:0}
 .link.danger{color:var(--red)}
 input,select,textarea{background:#fff;border:1px solid var(--field);border-radius:8px;padding:0 12px;min-height:46px;max-width:100%}
 input:focus,select:focus{border-color:var(--green)}
-label.f{display:grid;gap:6px;font-weight:620}label.f>*{font-weight:400}
+label.f{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;font-weight:620}label.f select,label.f input{width:100%}label.f>*{font-weight:400}
 
 /* day picker */
 .days{display:grid;grid-template-columns:44px repeat(7,1fr) 44px auto;gap:6px;align-items:stretch}
@@ -129,6 +129,8 @@ td input::placeholder{font-weight:400;color:#a3b0a9}
 .note h3{margin-bottom:4px}
 .note ul{list-style:none;margin:10px 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:4px 28px}
 .note li{display:flex;justify-content:space-between;gap:12px;border-bottom:1px solid rgb(0 0 0/.08);padding:4px 0}
+
+.doubt{margin-bottom:14px;display:grid;gap:14px}.doubt .note{margin:8px 0 0}
 details.card summary{cursor:pointer;font-weight:620}
 details.card p{margin-top:8px}
 
@@ -149,7 +151,7 @@ dialog{border:0;border-radius:16px;padding:0;width:min(560px,calc(100vw - 24px))
 dialog.wide{width:min(760px,calc(100vw - 24px))}
 dialog::backdrop{background:rgb(10 30 22/.5)}
 .dh{padding:24px 24px 14px;display:grid;gap:8px}
-.db{padding:0 24px 20px;display:grid;gap:16px}
+.db{padding:0 24px 20px;display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
 .df{position:sticky;bottom:0;background:var(--paper);border-top:1px solid var(--line);padding:16px 24px;display:flex;gap:10px;flex-wrap:wrap}
 .ing{display:grid;grid-template-columns:1fr 96px 96px 40px;gap:8px;align-items:center}
 .ing.one{grid-template-columns:1fr 96px 40px}
