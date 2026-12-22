@@ -31,4 +31,14 @@ await tap(/^Update$/i); shot('installing');
 const end = Date.now() + 120000; while (version() !== want && Date.now() < end) await wait(1000);
 console.log(version() === want ? 'PASS' : 'FAIL', 'updated to', version());
 if (version() !== want) { shot('not-updated'); process.exit(1); }
-await wait(2000); sh(`am start -W -n ${PKG}/.MainActivity`); await find(/Keepme/); shot('after'); console.log('PASS the branch is still there');
+// Android may still be finishing the install and close the app once more, so open it again if needed. A crash always fails.
+let back = false;
+for (let i = 1; i <= 5 && !back; i++) {
+  await wait(3000); console.log(`Opening, try ${i}:`, sh(`am start -W -n ${PKG}/.MainActivity`).replace(/\s+/g, ' '));
+  try { await find(/Keepme/, 15000); back = true; } catch (e) { console.log(e.message); }
+}
+const crash = sh('logcat -b crash -d'), ours = crash.includes(PKG);
+console.log(ours ? `FAIL the app crashed\n${crash.slice(-4000)}` : 'PASS no crash');
+if (!back) console.log(sh(`logcat -b events -d | grep ${PKG} | tail -30`));
+console.log(back ? 'PASS the branch is still there' : 'FAIL the branch was not shown'); shot('after');
+if (ours || !back) process.exit(1);

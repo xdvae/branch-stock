@@ -1,3 +1,4 @@
 - Stock check: next morning's count shows extra in green (+2) and missing in red (-1)
 - Download that check as Excel right after counting, before adding what sold
 - The closing Excel has the same Difference column, in the same colours
+- The new version message no longer moves the Add a branch button

@@ -79,13 +79,13 @@
   function homePage() {
     const t = today();
     main.innerHTML = `<div class="head first"><div><h1>Branches</h1><p>${long(t)}</p></div></div>
-      ${update.found ? `<div class="note good row"><p><b>Version ${esc(update.found.version)} is ready.</b></p><button class="btn push" data-a="see-update">See update</button></div>` : ''}
       ${S.branches.length ? `<ul class="branches">${S.branches.map(b => {
       const x = (S.days[b.id] || {})[t] || {}, miss = C.table(S, b.id, t).filter(r => r.gap < 0).length;
       const state = x.closing ? ['ok', 'Closed today'] : x.opened ? ['wait', 'Add what sold'] : Object.keys(x.avail || {}).length ? ['wait', 'Opening stock started'] : ['', 'Not started today'];
       return `<li><button data-open="${b.id}"><span class="who"><b>${esc(b.name)}</b><span class="st ${state[0]}">${state[1]}</span></span>${miss ? `<span class="tag bad">${miss} missing</span>` : ''}${I.next}</button></li>`;
     }).join('')}</ul>` : '<p class="soft" style="margin-bottom:14px">Add your first branch to begin. The menu and items are already in.</p>'}
-      <button class="btn add ${S.branches.length ? '' : 'main'}" data-a="add-branch">${I.plus}Add a branch</button>`;
+      <button class="btn add ${S.branches.length ? '' : 'main'}" data-a="add-branch">${I.plus}Add a branch</button>
+      ${update.found ? `<div class="note good row" style="margin-top:22px"><p><b>Version ${esc(update.found.version)} is ready.</b></p><button class="btn push" data-a="see-update">See update</button></div>` : ''}`;
   }
 
   function dayBar() {
