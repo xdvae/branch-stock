@@ -1,5 +1,5 @@
-// Installs the previous release, updates it from inside the app, and checks nothing was lost:
-// node test/update.mjs <previous.apk> <new version>
+// Installs this code with a low version number, updates it to the published release from inside
+// the app, and checks nothing was lost: node test/update.mjs <old.apk> <published version>
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 const [, , apk, want] = process.argv, PKG = 'com.xdvae.branchstock';
@@ -24,7 +24,9 @@ sh(`am start -W -n ${PKG}/.MainActivity`);
 await tap(/^Add a branch$/); await find(/^Name$/); sh('input text Keepme'); await wait(500); await tap(/^Add branch$/); await find(/Keepme/);
 sh('input keyevent 4'); await wait(1200);
 if (!screen().some(n => /^Settings$/.test(n.text))) sh('input keyevent 4');    // the first one may only have closed the keyboard
-await tap(/^Settings$/); await tap(/^Check for updates$/).catch(() => {}); await find(/^Update now$/); shot('found'); await tap(/^Update now$/);
+await tap(/^Settings$/); // a new release can take a few minutes to show up everywhere
+for (let i = 0; i < 14; i++) { if (screen().some(n => /^Update now$/.test(n.text))) break; await tap(/^Check for updates$/); await wait(i ? 25000 : 4000); }
+await find(/^Update now$/); shot('found'); await tap(/^Update now$/);
 await tap(/^Update$/i); shot('installing');
 const end = Date.now() + 120000; while (version() !== want && Date.now() < end) await wait(1000);
 console.log(version() === want ? 'PASS' : 'FAIL', 'updated to', version());

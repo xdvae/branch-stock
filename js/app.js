@@ -324,14 +324,16 @@
   const paintUpdate = () => { const el = $('#updates'); if (el) el.innerHTML = updateCard(); };
   async function checkUpdate(quiet) {
     if (!quiet) { update.state = 'checking'; paintUpdate(); }
-    try {
-      const r = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { cache: 'no-store', headers: { Accept: 'application/vnd.github+json' } });
-      if (r.status === 404) { update.found = null; update.state = 'none'; }
-      else {
-        if (!r.ok) throw Error('HTTP ' + r.status);
-        update.found = C.newer(await r.json(), VERSION); update.state = update.found ? 'idle' : 'none';
-      }
-    } catch (e) { console.warn(e); update.state = quiet ? 'idle' : 'offline'; }
+    // A small file GitHub serves without counting requests. Its API allows only 60 an hour per
+    // internet address, and phones on mobile data share theirs, so that is just the fallback.
+    const places = [`https://raw.githubusercontent.com/${REPO}/updates/latest.json?t=${Math.floor(Date.now() / 60000)}`, `https://api.github.com/repos/${REPO}/releases/latest`];
+    let release = null;
+    for (const url of places) {
+      try { const r = await fetch(url, { cache: 'no-store' }); if (!r.ok) throw Error('HTTP ' + r.status); release = await r.json(); break; }
+      catch (e) { console.warn(url, e); }
+    }
+    if (release) { update.found = C.newer(release, VERSION); update.state = update.found ? 'idle' : 'none'; }
+    else update.state = quiet ? 'idle' : 'offline';
     paintUpdate(); if (quiet && update.found && route().page === 'home' && !dlg.open) render();
   }
   function install() {

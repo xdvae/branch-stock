@@ -1,1 +1,2 @@
-- Number keyboard when counting stock, so typing is faster. It has + for amounts like 250+44
+- Checking for updates now works on every network, including busy mobile data
+- Number keyboard when counting stock, with + for amounts like 250+44

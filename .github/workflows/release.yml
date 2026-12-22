@@ -47,7 +47,6 @@ jobs:
     outputs:
       new: ${{ steps.v.outputs.new }}
       version: ${{ steps.v.outputs.version }}
-      previous: ${{ steps.v.outputs.previous }}
     steps:
       - uses: actions/checkout@v4
       - id: v
@@ -57,7 +56,6 @@ jobs:
         run: |
           version=$(node -p "require('./package.json').version")
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "previous=$(gh release list --json tagName --jq "[.[].tagName | select(. != \"v$version\")][0] // empty")" >> "$GITHUB_OUTPUT"
           if gh release view "v$version" >/dev/null 2>&1; then new=false; else new=true; fi
           if [ "$new" = true ] && [ -z "$KEYSTORE_BASE64" ]; then echo "::warning::Version $version was not published: add the KEYSTORE_BASE64 and KEYSTORE_PASSWORD secrets, then run this again (see README)"; new=false; fi
           echo "new=$new" >> "$GITHUB_OUTPUT"
@@ -85,18 +83,40 @@ jobs:
           body_path: docs/release-notes.md
           files: branch-stock.apk
           make_latest: true
+      # What the app reads to find updates: branch "updates", latest.json
+      - if: steps.v.outputs.new == 'true'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          mkdir "$RUNNER_TEMP/up" && cd "$RUNNER_TEMP/up"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/v${{ steps.v.outputs.version }}" --jq '{tag_name, body, draft, prerelease, assets: [.assets[] | {name, browser_download_url, digest}]}' > latest.json
+          cat latest.json; grep -q sha256: latest.json
+          git init -q -b updates && git add latest.json
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "v${{ steps.v.outputs.version }}"
+          git push -qf "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" updates
+      # The same code with version 0.0.1, for the update test below
+      - if: steps.v.outputs.new == 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          export KEYSTORE_FILE="$RUNNER_TEMP/release.jks"; echo "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_FILE"
+          npm pkg set version=0.0.1 && npm run build && cd android && gradle --no-daemon assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk ../old.apk; rm "$KEYSTORE_FILE"
+      - if: steps.v.outputs.new == 'true'
+        uses: actions/upload-artifact@v4
+        with: { name: old-version-for-test, path: old.apk, retention-days: 1 }
 
-  # Update a phone from the last version to this one, by tapping through the app
+  # Update a phone to the new release, by tapping through the app
   update:
     needs: release
-    if: needs.release.outputs.previous != ''
+    if: needs.release.outputs.new == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - run: gh release download "${{ needs.release.outputs.previous }}" -p branch-stock.apk -O previous.apk
-        env: { GH_TOKEN: "${{ github.token }}" }
+      - uses: actions/download-artifact@v4
+        with: { name: old-version-for-test }
       - name: Let the emulator use the hardware
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -108,7 +128,7 @@ jobs:
           target: google_apis
           profile: pixel_6
           disable-animations: true
-          script: node test/update.mjs previous.apk ${{ needs.release.outputs.version }}
+          script: node test/update.mjs old.apk ${{ needs.release.outputs.version }}
       - name: Show screenshots
         if: always()
         run: sudo apt-get install -y -qq imagemagick >/dev/null; for f in shots/*.png; do echo "SHOT $(basename $f .png) $(convert $f -resize 400x -quality 60 jpg:- | base64 -w0)"; done
