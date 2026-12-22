@@ -102,7 +102,7 @@
   const gapText = (gap, unit) => (gap === 0 ? '<span class="gap ok">Matches last closing</span>' : `<span class="gap ${gap < 0 ? 'red' : 'amber'}">${num(Math.abs(gap))} ${esc(unit)} ${gap < 0 ? 'missing' : 'extra'}</span>`);
   function openingStep(d) {
     const rows = C.table(S, S.branch, d), prev = C.before(S, S.branch, d);
-    const box = (f, r) => `<input data-f="${f}" data-i="${r.item.id}" data-k="${f}-${r.item.id}" value="${(f === 'avail' ? r.avail : r.add) == null ? '' : f === 'avail' ? r.avail : r.add}" placeholder="0" autocomplete="off" enterkeyhint="next" aria-label="${esc(r.item.name)}, ${f === 'avail' ? 'available' : 'new stock'}">`;
+    const box = (f, r) => `<input data-f="${f}" data-i="${r.item.id}" data-k="${f}-${r.item.id}" value="${(f === 'avail' ? r.avail : r.add) == null ? '' : f === 'avail' ? r.avail : r.add}" placeholder="0" inputmode="tel" autocomplete="off" enterkeyhint="next" aria-label="${esc(r.item.name)}, ${f === 'avail' ? 'available' : 'new stock'}">`;
     return `<div class="head"><div><h1>${long(d)}</h1><p>${prev ? `Count what is there. Each amount is checked against the closing stock of ${short(prev.date)}.` : 'Type what is available, and any new stock that came in.'}</p></div></div>
       <div class="sheet"><table><thead><tr><th>Item</th><th>Available</th><th>New stock</th></tr></thead><tbody>${rows.map(r => `<tr><td><b>${esc(r.item.name)}</b> <span class="unit">${esc(r.item.unit)}</span><span data-gap="${r.item.id}">${r.gap == null ? '' : gapText(r.gap, r.item.unit)}</span></td><td>${box('avail', r)}</td><td>${box('add', r)}</td></tr>`).join('')}</tbody></table></div>
       <div class="act"><span id="count"></span><div class="meter"><span id="bar"></span></div><button class="btn main big" data-a="calculate">Calculate</button></div>`;
@@ -408,7 +408,7 @@
     else if (el.id === 'only') { ui.only = el.value; paintMenu(); }
     else if (d.f) {
       const it = item(d.i), v = C.amountIn(el.value, it.unit), o = dayOf(ui.date)[d.f];
-      if (el.value.trim() && (v == null || v < 0)) { toast(`Type an amount in ${it.unit === 'pcs' ? 'pieces' : it.unit}, like ${it.unit === 'pcs' ? '25' : '500, 2kg or 250+44'}.`); el.value = o[d.i] == null ? '' : o[d.i]; el.dispatchEvent(new Event('input', { bubbles: true })); return; }
+      if (el.value.trim() && (v == null || v < 0)) { toast(`Type an amount in ${it.unit === 'pcs' ? 'pieces' : it.unit}, like ${it.unit === 'pcs' ? '25' : '500 or 250+44'}.`); el.value = o[d.i] == null ? '' : o[d.i]; el.dispatchEvent(new Event('input', { bubbles: true })); return; }
       if (v == null) delete o[d.i]; else o[d.i] = v;
       el.value = v == null ? '' : v; if (peek(ui.date).closing) finish(ui.date); paintProgress(); save();
     }

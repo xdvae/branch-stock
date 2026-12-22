@@ -1,4 +1,1 @@
-- First Android version
-- Home screen with all your branches
-- Excel files save to Downloads and can be shared from the app
-- Check for updates in Settings
+- Number keyboard when counting stock, so typing is faster. It has + for amounts like 250+44
