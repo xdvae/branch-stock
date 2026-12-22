@@ -8,6 +8,7 @@ const shot = n => writeFileSync(`shots/${n}.png`, adb('exec-out', 'screencap', '
 const ok = (name, pass, x = '') => { console.log(pass ? 'PASS' : 'FAIL', name, x); if (!pass) fails++; };
 async function until(name, f, ms = 30000) { const end = Date.now() + ms; let v; while (Date.now() < end) { try { v = await f(); if (v) return v; } catch (e) { v = e.message; } await wait(300); } shot('failed'); throw Error(`${name}: gave up waiting (${v})`); }
 async function launch() {
+  if (ws) ws.close();
   sh(`am start -W -n ${PKG}/.MainActivity`);
   await until('webview', async () => {
     const pid = sh(`pidof ${PKG}`); adb('forward', 'tcp:9333', `localabstract:webview_devtools_remote_${pid}`);
@@ -17,7 +18,7 @@ async function launch() {
   }, 90000);
   await until('first screen', () => js("!!document.querySelector('h1')"));
 }
-async function js(code) { const id = ++seq; const r = await new Promise(y => { pending.set(id, y); ws.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression: code, awaitPromise: true, returnByValue: true } })); }); if (r.exceptionDetails) throw Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text); return r.result.value; }
+async function js(code) { const id = ++seq; const r = await new Promise((y, n) => { pending.set(id, y); setTimeout(() => n(Error('no answer from the page')), 15000); ws.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression: code, awaitPromise: true, returnByValue: true } })); }); if (r.exceptionDetails) throw Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text); return r.result.value; }
 const text = s => js(`(document.querySelector(${JSON.stringify(s)})||{}).innerText||''`);
 const click = s => js(`document.querySelector(${JSON.stringify(s)}).click()`);
 const type = (s, v) => js(`(()=>{const e=document.querySelector(${JSON.stringify(s)});e.value=${JSON.stringify(v)};e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}))})()`);
@@ -37,8 +38,8 @@ const close = n => js(`[...document.querySelectorAll('tbody tr')].find(r=>r.quer
 ok('10 burgers: 1000 - 10 breads', (await close('Burger bread')) === '990');
 await click('[data-a=excel]'); await until('saved', () => js("document.querySelector('#dlg').open&&!!document.querySelector('[data-share]')")); shot('5-saved');
 ok('Excel is in Downloads', /Test branch stock .*\.xlsx/.test(sh('ls /sdcard/Download')), sh('ls -la /sdcard/Download'));
-adb('shell', 'input', 'keyevent', '4'); await wait(700); ok('back closes the dialog', !(await js("document.querySelector('#dlg').open")));
-adb('shell', 'input', 'keyevent', '4'); await wait(700); ok('back goes to branches', (await text('h1')) === 'Branches'); shot('6-home');
+adb('shell', 'input', 'keyevent', '4'); ok('back closes the dialog', await until('dialog closed', () => js("!document.querySelector('#dlg').open")));
+adb('shell', 'input', 'keyevent', '4'); ok('back goes to branches', await until('branches', async () => (await text('h1')) === 'Branches')); shot('6-home');
 sh(`am force-stop ${PKG}`); await wait(800); await launch(); ok('everything is still there after a restart', (await text('.branches')).includes('Closed today'), await text('.branches'));
 await js("location.hash='#/settings'"); await wait(500); await click('[data-a=check-update]'); await until('update answer', async () => !/Checking/.test(await text('#updates'))); shot('7-settings'); console.log(await text('#updates'));
 await js("BranchStockNative.update('https://example.com/x.apk','')"); await wait(500); 
