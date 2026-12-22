@@ -79,13 +79,14 @@ test('10 burgers sold take 10 breads and 10 patties', () => {
   const s = S(), d = D(s, '2026-01-01', { avail: { burger: 47, 'veg-patty': 48 }, add: { burger: 9 }, sales: [{ recipe: rec(s, 'Crispy Potato Burger'), size: 0, qty: 10 }] });
   eq([d.closing.burger, d.used.burger, d.closing['veg-patty'], d.closing.paneer], [46, 10, 38, 0]);
 });
-test('available the next day is matched with the last closing', () => {
-  const s = S(); D(s, '2026-01-01', { avail: { paneer: 1000, mint: 500 }, sales: [{ recipe: rec(s, 'Fresh Paneer Bowl'), size: 0, qty: 4 }] });
-  s.days.b['2026-01-02'] = { avail: { paneer: 580, mint: 500 }, add: { paneer: 1000 }, sales: [] };
-  eq([row(s, '2026-01-02', 'paneer').last, row(s, '2026-01-02', 'paneer').gap, row(s, '2026-01-02', 'mint').gap, row(s, '2026-01-02', 'irish').gap], [600, -20, 0, null]);
-  eq(row(s, '2026-01-01', 'paneer').gap, null);
-  D(s, '2026-01-02', s.days.b['2026-01-02']); eq(s.days.b['2026-01-02'].closing.paneer, 1580);
-  eq(C.before(s, 'b', '2026-01-09').date, '2026-01-02');   // days off in between
+test('actual remaining is matched with what should remain, each day on its own', () => {
+  const s = S(), d = D(s, '2026-01-21', { avail: { paneer: 1000, mint: 500, burger: 10 }, add: { paneer: 200 }, sales: [{ recipe: rec(s, 'Fresh Paneer Bowl'), size: 0, qty: 4 }] });
+  eq(row(s, '2026-01-21', 'paneer').gap, null); eq([C.counted(d), C.pending(s, 'b', '2026-01-22'), C.pending(s, 'b', '2026-01-21')], [false, '2026-01-21', null]);
+  d.left = { paneer: 780, mint: 500, burger: 12, irish: 0 };
+  eq(['paneer', 'mint', 'burger', 'irish', 'peri-peri'].map(i => row(s, '2026-01-21', i).gap), [-20, 0, 2, 0, null]);
+  eq([C.counted(d), C.pending(s, 'b', '2026-01-22')], [true, null]);
+  s.days.b['2026-01-22'] = { avail: { paneer: 700 }, add: {}, sales: [] };                 // nothing carries over
+  eq([row(s, '2026-01-22', 'paneer').gap, row(s, '2026-01-22', 'mint').avail, row(s, '2026-01-21', 'paneer').gap], [null, null, -20]);
 });
 test('a saved closing does not move when a recipe is edited later', () => {
   const s = S(), f = rec(s, 'Fresh Paneer Bowl'); D(s, '2026-01-01', { avail: { paneer: 1000 }, sales: [{ recipe: f, size: 0, qty: 4 }] });
@@ -97,22 +98,17 @@ test('questions are asked once, then remembered', () => {
   s.aliases[C.norm('Extra Steamed Chicken')] = { recipe: rec(s, 'Extra Steamed Chicken'), size: 1 }; s.aliases[C.norm('Dragon Zinger')] = { skip: true };
   r = C.resolve(s, lines); eq([r.ask.length, r.left.length, r.sales.length], [0, 1, 2]); eq(C.usage(s, r.sales)['chicken-steam'].qty, 200);
 });
-test('Excel: extra is a green plus, missing a red minus, before and after closing', async () => {
+test('Excel: available, new, total, used, should remain, actual remaining, difference', async () => {
   const ExcelJS = require('../vendor/exceljs.min.js'), { dayWorkbook } = require('../js/excel.js'), s = S();
-  D(s, '2026-01-01', { avail: { paneer: 1000, burger: 10, mint: 1500 }, sales: [{ recipe: rec(s, 'Fresh Paneer Bowl'), size: 0, qty: 4 }] });
-  s.days.b['2026-01-02'] = { avail: { paneer: 580, burger: 12, mint: 1500 }, add: { paneer: 1000 }, sales: [] };
-  const make = async (closed, prevDate = 'Thursday') => { const buf = await dayWorkbook(ExcelJS, { branch: 'B', date: 'Friday', prevDate, closed, rows: C.table(s, 'b', '2026-01-02'), sold: [{ name: 'X', size: 'Half', qty: 2 }] }).xlsx.writeBuffer(), wb = new ExcelJS.Workbook(); await wb.xlsx.load(buf); return wb; };
-  const heads = w => w.getWorksheet('Stock').getRow(4).values.slice(1), row = (w, n) => { const x = w.getWorksheet('Stock'); for (let r = 5; r < 60; r++) if (x.getCell(r, 1).value === n) return x.getRow(r); };
-  let w = await make(false);
-  eq(heads(w), ['ITEM', 'UNIT', 'LAST CLOSING', 'IN STOCK', 'DIFFERENCE', 'NEW STOCK', 'TOTAL']); eq(w.worksheets.length, 1);
-  const p = row(w, 'Paneer'), b = row(w, 'Burger bread'), i = row(w, 'Irish');
-  eq([p.getCell(5).value.formula, p.getCell(5).value.result, p.getCell(5).font.color.argb, p.getCell(5).numFmt], [`D${p.number}-C${p.number}`, -20, 'FFB42318', '+#,##0;-#,##0;0']);
-  eq([b.getCell(5).value.result, b.getCell(5).font.color.argb, p.getCell(7).value.result], [2, 'FF11703F', 1580]);
-  eq([row(w, 'Mint').getCell(5).value.result || 0, i.getCell(4).value || null, i.getCell(5).value || null], [0, null, null]);      // matches; not counted stays empty
-  D(s, '2026-01-02', s.days.b['2026-01-02']); w = await make(true);
-  eq(heads(w), ['ITEM', 'UNIT', 'LAST CLOSING', 'IN STOCK', 'DIFFERENCE', 'NEW STOCK', 'TOTAL', 'USED', 'REMAINING']); const q = row(w, 'Paneer');
-  eq([q.getCell(9).value.formula, q.getCell(9).value.result, w.worksheets.length], [`G${q.number}-H${q.number}`, 1580, 2]);
-  eq(heads(await make(true, null)), ['ITEM', 'UNIT', 'IN STOCK', 'NEW STOCK', 'TOTAL', 'USED', 'REMAINING']);
+  D(s, '2026-01-21', { avail: { paneer: 1000, burger: 10, mint: 1500 }, add: { paneer: 200 }, sales: [{ recipe: rec(s, 'Fresh Paneer Bowl'), size: 0, qty: 4 }] }).left = { paneer: 780, burger: 12, mint: 1500 };
+  const w = new ExcelJS.Workbook(); await w.xlsx.load(await dayWorkbook(ExcelJS, { branch: 'B', date: 'Wednesday', rows: C.table(s, 'b', '2026-01-21'), sold: [{ name: 'X', size: 'Half', qty: 2 }] }).xlsx.writeBuffer());
+  const ws = w.getWorksheet('Stock'), find = n => { for (let r = 6; r < 60; r++) if (String(ws.getCell(r, 1).value).startsWith(n + ' (')) return ws.getRow(r); };
+  eq(ws.getRow(5).values.slice(1), ['Item', 'Available', 'New stock', 'Total', 'Used', 'Should remain', 'Actual remain', 'Difference']); eq(['A1', 'A2', 'A3'].map(a => ws.getCell(a).text), ['Daily stock report', 'Branch:  B', 'Date:  Wednesday']); eq(w.worksheets.map(x => x.name), ['Stock', 'Sold']);
+  const p = find('Paneer'), n = p.number, v = [2, 3, 4, 5, 6, 7, 8].map(i => p.getCell(i).value);
+  eq(v.map(x => (x && x.formula ? x.result : x)), [1000, 200, 1200, 400, 800, 780, -20]); eq([v[2], v[4], v[6]].map(x => x.formula), [`B${n}+C${n}`, `D${n}-E${n}`, `G${n}-F${n}`]);
+  eq([p.getCell(8).font.color.argb, p.getCell(8).numFmt], ['FFB42318', '+#,##0;-#,##0;0']);
+  const b = find('Burger bread').getCell(8), i = find('Irish');
+  eq([b.value.result, b.font.color.argb, find('Mint').getCell(8).value.result || 0, i.getCell(7).value || null, i.getCell(8).value || null], [2, 'FF11703F', 0, null, null]);
 });
 test('updates: only a newer, finished release with an APK counts', () => {
   const rel = (tag, o) => ({ tag_name: tag, body: '## New\n- Faster\n', assets: [{ name: 'branch-stock.apk', browser_download_url: 'https://github.com/x', digest: 'sha256:ab' }], ...o });

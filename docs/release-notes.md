@@ -1,4 +1,4 @@
-- Stock check: next morning's count shows extra in green (+2) and missing in red (-1)
-- Download that check as Excel right after counting, before adding what sold
-- The closing Excel has the same Difference column, in the same colours
-- The new version message no longer moves the Add a branch button
+- New last page: Used, Should remain, and a box for Actual remaining
+- Missing shows in red (-1), extra in green (+2)
+- The Excel has the branch and date on top, then Item, Available, New stock, Total, Used, Should remain, Actual remain and Difference
+- Each day is on its own, nothing carries over to the next day

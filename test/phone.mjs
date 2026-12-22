@@ -36,11 +36,13 @@ await js(`(()=>{const w=XLSX.utils.book_new();XLSX.utils.book_append_sheet(w,XLS
 await until('closing', () => js("!!document.querySelector('[data-a=excel]')")); await wait(400); shot('4-closing');
 const close = n => js(`[...document.querySelectorAll('tbody tr')].find(r=>r.querySelector('b').textContent===${JSON.stringify(n)}).querySelector('.close').textContent`);
 ok('10 burgers: 1000 - 10 breads', (await close('Burger bread')) === '990');
+await type('[data-f=left][data-i=burger]', '992'); await type('[data-f=left][data-i=paneer]', '980'); await wait(300);
+ok('actual remaining: +2 and -20', /\+2 pcs extra/.test(await text('[data-gap=burger]')) && /-20 g missing/.test(await text('[data-gap=paneer]')));
 await click('[data-a=excel]'); await until('saved', () => js("document.querySelector('#dlg').open&&!!document.querySelector('[data-share]')")); shot('5-saved');
 ok('Excel is in Downloads', /Test branch stock .*\.xlsx/.test(sh('ls /sdcard/Download')), sh('ls -la /sdcard/Download'));
 adb('shell', 'input', 'keyevent', '4'); ok('back closes the dialog', await until('dialog closed', () => js("!document.querySelector('#dlg').open")));
 adb('shell', 'input', 'keyevent', '4'); ok('back goes to branches', await until('branches', async () => (await text('h1')) === 'Branches')); shot('6-home');
-sh(`am force-stop ${PKG}`); await wait(800); await launch(); ok('everything is still there after a restart', (await text('.branches')).includes('Closed today'), await text('.branches'));
+sh(`am force-stop ${PKG}`); await wait(800); await launch(); ok('everything is still there after a restart', (await text('.branches')).includes('Checked today'), await text('.branches'));
 await js("location.hash='#/settings'"); await wait(500); await click('[data-a=check-update]'); await until('update answer', async () => !/Checking/.test(await text('#updates'))); shot('7-settings'); console.log(await text('#updates'));
 await js("BranchStockNative.update('https://example.com/x.apk','')"); await wait(500); 
 await js("location.hash='#/menu'"); await wait(700); shot('8-menu');

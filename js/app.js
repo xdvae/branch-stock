@@ -50,7 +50,7 @@
   const ui = { date: today(), q: '', only: 'all', find: '' };
   const route = () => { const [, page, a, b] = location.hash.split('/'); return { page: page || 'home', a, b }; };
   const go = (d, step) => { const h = `#/day/${d}${step ? '/' + step : ''}`; if (location.hash === h) render(); else location.hash = h; };
-  // 1 opening stock, 2 sold, 3 closing stock: the furthest a day has got
+  // 1 opening stock, 2 sold, 3 remaining: the furthest a day has got
   const reached = d => { const x = peek(d); return x.closing ? 3 : x.opened ? 2 : 1; };
 
   function render() {
@@ -62,7 +62,7 @@
       if (/^\d{4}-\d\d-\d\d$/.test(r.a)) ui.date = r.a;
       const max = reached(ui.date), step = Math.min(+r.b || max, max);
       main.innerHTML = dayBar() + stepBar(step, max) + [openingStep, soldStep, closingStep][step - 1](ui.date);
-      if (step === 1) paintProgress(); if (step === 2 && ui.hand) paintHand();
+      if (step !== 2) paintProgress(); if (step === 2 && ui.hand) paintHand();
     }
     if (key) { const el = $(`[data-k="${CSS.escape(key)}"]`); if (el) { el.focus(); if (el.select && el.type !== 'search') el.select(); } }
   }
@@ -80,8 +80,8 @@
     const t = today();
     main.innerHTML = `<div class="head first"><div><h1>Branches</h1><p>${long(t)}</p></div></div>
       ${S.branches.length ? `<ul class="branches">${S.branches.map(b => {
-      const x = (S.days[b.id] || {})[t] || {}, miss = C.table(S, b.id, t).filter(r => r.gap < 0).length;
-      const state = x.closing ? ['ok', 'Closed today'] : x.opened ? ['wait', 'Add what sold'] : Object.keys(x.avail || {}).length ? ['wait', 'Opening stock started'] : ['', 'Not started today'];
+      const x = (S.days[b.id] || {})[t] || {}, miss = C.table(S, b.id, t).filter(r => r.gap < 0).length, late = C.pending(S, b.id, t);
+      const state = C.counted(x) ? ['ok', 'Checked today'] : x.closing ? ['wait', 'Enter actual remaining'] : x.opened ? ['wait', 'Add what sold'] : Object.keys(x.avail || {}).length ? ['wait', 'Opening stock started'] : late ? ['wait', `Enter actual remaining for ${short(late)}`] : ['', 'Not started today'];
       return `<li><button data-open="${b.id}"><span class="who"><b>${esc(b.name)}</b><span class="st ${state[0]}">${state[1]}</span></span>${miss ? `<span class="tag bad">${miss} missing</span>` : ''}${I.next}</button></li>`;
     }).join('')}</ul>` : '<p class="soft" style="margin-bottom:14px">Add your first branch to begin. The menu and items are already in.</p>'}
       <button class="btn add ${S.branches.length ? '' : 'main'}" data-a="add-branch">${I.plus}Add a branch</button>
@@ -91,34 +91,35 @@
   function dayBar() {
     const mon = shift(ui.date, -((toDate(ui.date).getDay() + 6) % 7)), t = today();
     return `<div class="days" role="group" aria-label="Day"><button class="ar" data-day="${shift(ui.date, -7)}" aria-label="Week before">‹</button>${Array.from({ length: 7 }, (_, i) => shift(mon, i)).map(d =>
-      `<button data-day="${d}" aria-pressed="${d === ui.date}" aria-label="${long(d)}${peek(d).closing ? ', closed' : ''}"><span class="d">${d === t ? 'Today' : toDate(d).toLocaleDateString('en-IN', { weekday: 'short' })}</span><span class="n">${toDate(d).getDate()}</span><span class="s">${peek(d).closing ? I.check : ''}</span></button>`).join('')}
+      `<button data-day="${d}" aria-pressed="${d === ui.date}" aria-label="${long(d)}${C.counted(peek(d)) ? ', checked' : ''}"><span class="d">${d === t ? 'Today' : toDate(d).toLocaleDateString('en-IN', { weekday: 'short' })}</span><span class="n">${toDate(d).getDate()}</span><span class="s">${C.counted(peek(d)) ? I.check : ''}</span></button>`).join('')}
       <button class="ar" data-day="${shift(ui.date, 7)}" aria-label="Week after">›</button><label class="cal" title="Pick a date">${I.cal}<input type="date" id="pick" value="${ui.date}" aria-label="Pick a date"></label></div>`;
   }
   function stepBar(step, max) {
-    return `<ol class="steps">${['Opening stock', 'Sold', 'Closing stock'].map((t, i) => { const n = i + 1, done = n < max || max === 3; return `<li class="${n === step ? 'on' : done ? 'done' : ''}"><button data-step="${n}" ${n > max ? 'disabled' : ''} ${n === step ? 'aria-current="step"' : ''}><i>${done && n !== step ? I.check : n}</i>${t}</button></li>`; }).join('')}</ol>`;
+    return `<ol class="steps">${['Opening stock', 'Sold', 'Remaining'].map((t, i) => { const n = i + 1, done = n < max || C.counted(peek(ui.date)); return `<li class="${n === step ? 'on' : done ? 'done' : ''}"><button data-step="${n}" ${n > max ? 'disabled' : ''} ${n === step ? 'aria-current="step"' : ''}><i>${done && n !== step ? I.check : n}</i>${t}</button></li>`; }).join('')}</ol>`;
   }
 
   /* ---------- 1. opening stock ---------- */
   const signed = n => (n > 0 ? '+' : '-') + num(Math.abs(n));
   const gapText = (gap, unit) => (gap === 0 ? '<span class="gap soft">Matches</span>' : `<span class="gap ${gap < 0 ? 'red' : 'green'}">${signed(gap)} ${esc(unit)} ${gap < 0 ? 'missing' : 'extra'}</span>`);
-  // The morning count against the last closing: missing in red, extra in green, and the Excel of it
-  function matchCard(d, withExcel) {
-    const prev = C.before(S, S.branch, d), rows = C.table(S, S.branch, d).filter(r => r.gap != null); if (!prev || !rows.length) return '';
+  // What was really left against what should be left: missing in red, extra in green
+  function matchCard(d) {
+    const rows = C.table(S, S.branch, d).filter(r => r.gap != null); if (!rows.length) return '';
     const miss = rows.filter(r => r.gap < 0), more = rows.filter(r => r.gap > 0), list = (l, c) => `<ul>${l.map(r => `<li><span>${esc(r.item.name)}</span><b class="${c}">${signed(r.gap)} ${esc(r.item.unit)}</b></li>`).join('')}</ul>`;
-    return `<section class="card match"><div class="row"><div><h2>${miss.length || more.length ? 'Stock check' : 'Everything matches'}</h2><p class="soft">Compared with the closing stock of ${short(prev.date)}.</p></div>${withExcel ? `<button class="btn push" data-a="excel">${I.down}Download Excel</button>` : ''}</div>
+    return `<section class="card match"><h2>${miss.length || more.length ? 'Difference' : 'Everything matches so far'}</h2>
       ${miss.length ? `<h3 class="red">${miss.length} missing</h3>${list(miss, 'red')}` : ''}${more.length ? `<h3 class="green">${more.length} extra</h3>${list(more, 'green')}` : ''}</section>`;
   }
+  // One box to type an amount in. Shared by available, new stock and actual remaining.
+  const box = (f, r, label, hint) => `<input data-f="${f}" data-i="${r.item.id}" data-k="${f}-${r.item.id}" value="${r[f] == null ? '' : r[f]}" placeholder="${hint}" inputmode="tel" autocomplete="off" enterkeyhint="next" aria-label="${esc(r.item.name)}, ${label}">`;
   function openingStep(d) {
-    const rows = C.table(S, S.branch, d), prev = C.before(S, S.branch, d);
-    const box = (f, r) => `<input data-f="${f}" data-i="${r.item.id}" data-k="${f}-${r.item.id}" value="${(f === 'avail' ? r.avail : r.add) == null ? '' : f === 'avail' ? r.avail : r.add}" placeholder="0" inputmode="tel" autocomplete="off" enterkeyhint="next" aria-label="${esc(r.item.name)}, ${f === 'avail' ? 'available' : 'new stock'}">`;
-    return `<div class="head"><div><h1>${long(d)}</h1><p>${prev ? `Count what is there. Each amount is checked against the closing stock of ${short(prev.date)}.` : 'Type what is available, and any new stock that came in.'}</p></div></div>
-      <div class="sheet"><table><thead><tr><th>Item</th><th>Available</th><th>New stock</th></tr></thead><tbody>${rows.map(r => `<tr><td><b>${esc(r.item.name)}</b> <span class="unit">${esc(r.item.unit)}</span><span data-gap="${r.item.id}">${r.gap == null ? '' : gapText(r.gap, r.item.unit)}</span></td><td>${box('avail', r)}</td><td>${box('add', r)}</td></tr>`).join('')}</tbody></table></div>
-      <div id="match">${matchCard(d, true)}</div>
+    const rows = C.table(S, S.branch, d), late = C.pending(S, S.branch, d);
+    return `<div class="head"><div><h1>${long(d)}</h1><p>Type what is available, and any new stock that came in.</p></div></div>
+      ${late ? `<div class="note row"><p>The actual remaining for <b>${short(late)}</b> isn't entered yet.</p><button class="btn push" data-day="${late}">Enter it</button></div>` : ''}
+      <div class="sheet"><table><thead><tr><th>Item</th><th>Available</th><th>New stock</th></tr></thead><tbody>${rows.map(r => `<tr><td><b>${esc(r.item.name)}</b> <span class="unit">${esc(r.item.unit)}</span></td><td>${box('avail', r, 'available', '0')}</td><td>${box('add', r, 'new stock', '0')}</td></tr>`).join('')}</tbody></table></div>
       <div class="act"><span id="count"></span><div class="meter"><span id="bar"></span></div><button class="btn main big" data-a="calculate">Calculate</button></div>`;
   }
   function paintProgress() {
-    const l = C.listed(S), a = peek(ui.date).avail || {}, n = l.filter(i => a[i.id] != null).length;
-    $('#count').textContent = `${n} of ${l.length} counted`; $('#bar').style.width = `${100 * n / l.length}%`;
+    const l = C.listed(S), a = peek(ui.date)[$('[data-f=left]') ? 'left' : 'avail'] || {}, n = l.filter(i => a[i.id] != null).length;
+    $('#count').textContent = `${n} of ${l.length} entered`; $('#bar').style.width = `${100 * n / l.length}%`;
   }
 
   /* ---------- 2. sold ---------- */
@@ -127,13 +128,12 @@
     if (day.lines) return questions(day);
     if (ui.hand) return `<div class="head"><div><h1>What sold on ${short(d)}</h1><p>Type how many of each dish were sold.</p></div><button class="link push" data-a="report">Upload the report instead</button></div>
       <input type="search" id="find" data-k="find" placeholder="Find a dish" value="${esc(ui.find)}" aria-label="Find a dish" style="width:100%;margin-bottom:14px"><div id="hand"></div>
-      <div class="act"><span id="handsum"></span><button class="btn main big" data-a="close-day">Show closing stock</button></div>`;
+      <div class="act"><span id="handsum"></span><button class="btn main big" data-a="close-day">Show what should remain</button></div>`;
     return `<div class="head"><div><h1>What sold on ${short(d)}</h1><p>The app takes the ingredients of every dish sold off your stock.</p></div></div>
-      ${matchCard(d, true)}
       ${day.sales.length ? `<div class="note good"><h3>${plural(soldQty(day), 'item')} sold is already in</h3><p>Uploading another report replaces it.</p></div>` : ''}
       <div class="up" id="drop">${I.up('big')}<h2>Upload the sold report</h2><p class="soft">The Excel file from the billing system. Drop it here or choose it.</p><button class="btn main big" data-a="upload">Choose file</button></div>
       <p class="or"><button class="link" data-a="hand">${day.sales.length ? 'Change the amounts by hand' : 'No report? Type the amounts by hand'}</button></p>
-      ${day.sales.length ? '<div class="act"><span></span><button class="btn main big" data-a="close-day">Show closing stock</button></div>' : ''}`;
+      ${day.sales.length ? '<div class="act"><span></span><button class="btn main big" data-a="close-day">Show what should remain</button></div>' : ''}`;
   }
 
   // Things the report leaves out. Asked once; the answer is kept for every later report.
@@ -146,7 +146,7 @@
       if (q.kind === 'size') { const r = recipe(q.recipe); return `<div class="ask"><p><b>${esc(q.name)}</b> <span class="soft">${num(q.qty)} sold. Which size?</span></p><div class="chips">${r.sizes.map((s, k) => chip(n, String(k), s, uses(r.uses[k]))).join('')}</div></div>`; }
       return `<div class="ask"><p><b>${esc(q.name)}</b> <span class="soft">${num(q.qty)} sold. This name isn't on the menu. Which dish is it?</span></p><div class="chips"><select data-dish="${n}" aria-label="Dish"><option value="">Choose a dish</option>${dishOptions(answers[q.name] || q.guess)}</select>${chip(n, '-', 'Not on the menu', 'Leave it out')}</div></div>`;
     }).join('')}</div>
-      <div class="act"><button class="link" data-a="drop-report">Cancel this report</button><button class="btn main big" data-a="answered">Show closing stock</button></div>`;
+      <div class="act"><button class="link" data-a="drop-report">Cancel this report</button><button class="btn main big" data-a="answered">Show what should remain</button></div>`;
   }
   const dishOptions = sel => { let g = null, o = ''; for (const r of S.recipes) { if (r.category !== g) { if (g !== null) o += '</optgroup>'; g = r.category; o += `<optgroup label="${esc(g || 'Other')}">`; } o += `<option value="${r.id}" ${r.id === sel ? 'selected' : ''}>${esc(r.name)}</option>`; } return o + '</optgroup>'; };
 
@@ -157,32 +157,32 @@
     $('#handsum').textContent = `${num(soldQty(day))} sold`;
   }
 
-  /* ---------- 3. closing stock ---------- */
+  /* ---------- 3. what should remain, and what really does ---------- */
   function closingStep(d) {
     const day = peek(d), rows = C.table(S, S.branch, d), below = rows.filter(r => r.closing < 0);
     const now = C.calculate(S, day), stale = rows.some(r => (now.used[r.item.id] || 0) !== r.used);
     const none = [...new Set(day.sales.map(s => recipe(s.recipe)).filter(r => r && !r.uses.flat().length).map(r => r.name))];
     const doubt = day.sales.map(x => [recipe(x.recipe), x.qty]).filter(x => x[0] && x[0].check);
     const off = Object.entries(C.usage(S, day.sales)).filter(([id]) => item(id).off);
-    return `<div class="head"><div><h1>Closing stock, ${short(d)}</h1><p>${plural(soldQty(day), 'item')} sold. ${day.blind ? 'The report has no branch or date inside, so make sure it was the right file.' : 'Saved, and it will be checked against the next count.'}</p></div><button class="btn main push" data-a="excel">${I.down}Download Excel</button></div>
+    return `<div class="head"><div><h1>Remaining, ${short(d)}</h1><p>${plural(soldQty(day), 'item')} sold. ${day.blind ? 'The report has no branch or date inside, so make sure it was the right file.' : "Type what is really there. It saves as you type, and you can do it the next morning."}</p></div></div>
       ${(day.warn || []).map(w => `<div class="note"><p>${esc(w)}</p></div>`).join('')}
       ${stale ? '<div class="note row"><p>The menu has changed since this was calculated.</p><button class="btn push" data-a="close-day">Calculate again</button></div>' : ''}
-      ${doubt.length ? `<div class="card doubt"><h3>${plural(doubt.length, 'recipe')} to confirm</h3><p class="soft">These were sold, but their recipe looks incomplete. Until you confirm, the closing stock can be wrong.</p>${doubt.map(([r, q]) => `<div><p><b>${esc(r.name)}</b> <span class="soft">${num(q)} sold. Now takes: ${uses(r.uses.flat().length ? r.uses[0] : [])}</span></p>${checkNote(r)}</div>`).join('')}</div>` : ''}
-      ${matchCard(d, false)}
+      ${doubt.length ? `<div class="card doubt"><h3>${plural(doubt.length, 'recipe')} to confirm</h3><p class="soft">These were sold, but their recipe looks incomplete. Until you confirm, what should remain can be wrong.</p>${doubt.map(([r, q]) => `<div><p><b>${esc(r.name)}</b> <span class="soft">${num(q)} sold. Now takes: ${uses(r.uses.flat().length ? r.uses[0] : [])}</span></p>${checkNote(r)}</div>`).join('')}</div>` : ''}
       ${below.length ? `<div class="note bad"><h3 class="red">${plural(below.length, 'item')} below zero</h3><p>The dishes sold need more than there was. Check the count, the new stock, or the recipe.</p></div>` : ''}
-      <div class="sheet"><table><thead><tr><th>Item</th><th class="lg">Available</th><th class="lg">New stock</th><th class="lg">Total</th><th>Used</th><th>Closing stock</th></tr></thead><tbody>${rows.map(r => `<tr><td><b>${esc(r.item.name)}</b> <span class="unit">${esc(r.item.unit)}</span><span class="sm">${num(r.avail || 0)}${r.add ? ` + ${num(r.add)} new` : ''}</span></td><td class="lg">${num(r.avail || 0)}</td><td class="lg">${r.add ? num(r.add) : '<span class="soft">0</span>'}</td><td class="lg">${num(r.total || 0)}</td>
-        <td>${r.used ? `<button class="usedbtn" data-used="${r.item.id}" aria-label="${num(r.used)} used, show dishes">${num(r.used)}</button>` : '<span class="soft">0</span>'}</td><td class="close ${r.closing < 0 ? 'red' : ''}">${num(r.closing)}</td></tr>`).join('')}</tbody></table></div>
+      <div class="sheet check"><table><thead><tr><th>Item</th><th class="lg">Available</th><th class="lg">New stock</th><th class="lg">Total</th><th>Used</th><th>Should remain</th><th>Actual remaining</th></tr></thead><tbody>${rows.map(r => `<tr><td><b>${esc(r.item.name)}</b> <span class="unit">${esc(r.item.unit)}</span><span data-gap="${r.item.id}">${r.gap == null ? '' : gapText(r.gap, r.item.unit)}</span></td><td class="lg">${num(r.avail || 0)}</td><td class="lg">${r.add ? num(r.add) : '<span class="soft">0</span>'}</td><td class="lg">${num(r.total || 0)}</td>
+        <td>${r.used ? `<button class="usedbtn" data-used="${r.item.id}" aria-label="${num(r.used)} used, show dishes">${num(r.used)}</button>` : '<span class="soft">0</span>'}</td><td class="close ${r.closing < 0 ? 'red' : ''}">${num(r.closing)}</td><td>${box('left', r, 'actual remaining', '')}</td></tr>`).join('')}</tbody></table></div>
+      <div id="match">${matchCard(d)}</div>
       ${none.length ? `<details class="card"><summary>${plural(none.length, 'dish', 'dishes')} sold with no recipe</summary><p>Nothing was taken off the stock for: ${none.map(esc).join(', ')}. Add ingredients under Menu.</p></details>` : ''}
       ${off.length ? `<details class="card"><summary>Also used, but not on your list</summary><p>${off.map(([id, u]) => `${esc(item(id).name)} ${amt(id, u.qty)}`).join(', ')}. You can add these to the list under Settings.</p></details>` : ''}
-      <div class="act"><button class="link" data-step="1">Change opening stock</button><button class="btn" data-day="${shift(d, 1)}">Next day</button></div>`;
+      <div class="act"><span id="count"></span><div class="meter"><span id="bar"></span></div><button class="btn main big" data-a="excel">${I.down}Download Excel</button></div>`;
   }
 
   /* ---------- history ---------- */
   function historyPage() {
     const all = Object.keys(days()).filter(d => peek(d).closing || Object.keys(peek(d).avail).length).sort().reverse();
     main.innerHTML = `<h1 class="vh">History</h1>${all.length ? `<div class="sheet"><ul class="list">${all.map(d => {
-      const x = peek(d), miss = C.table(S, S.branch, d).filter(r => r.gap < 0).length;
-      return `<li><a class="day" href="#/day/${d}"><b>${long(d)}</b><span class="soft">${x.closing ? `${num(soldQty(x))} sold` : ''}</span><span class="push row">${miss ? `<span class="tag bad">${miss} missing</span>` : ''}<span class="tag ${x.closing ? '' : 'wait'}">${x.closing ? 'Closed' : 'Not finished'}</span></span></a></li>`;
+      const x = peek(d), rows = C.table(S, S.branch, d), miss = rows.filter(r => r.gap < 0).length, more = rows.filter(r => r.gap > 0).length;
+      return `<li><a class="day" href="#/day/${d}"><b>${long(d)}</b><span class="soft">${x.closing ? `${num(soldQty(x))} sold` : ''}</span><span class="push row">${miss ? `<span class="tag bad">${miss} missing</span>` : ''}${more ? `<span class="tag good">${more} extra</span>` : ''}<span class="tag ${C.counted(x) ? '' : 'wait'}">${C.counted(x) ? 'Checked' : x.closing ? 'Not checked yet' : 'Not finished'}</span></span></a></li>`;
     }).join('')}</ul></div>` : '<div class="card"><p>No days yet. Start with today\'s opening stock.</p></div>'}`;
   }
 
@@ -260,7 +260,7 @@
   function closeDay() {
     const d = ui.date, day = dayOf(d);
     const run = () => { finish(d); ui.hand = false; save(); go(d, 3); scrollTo(0, 0); };
-    if (!day.sales.length) return ask('Nothing sold on this day?', 'No sold items are entered, so the closing stock will be the same as the total.', 'Yes, nothing sold', run, 'Go back');
+    if (!day.sales.length) return ask('Nothing sold on this day?', 'No sold items are entered, so what should remain will be the same as the total.', 'Yes, nothing sold', run, 'Go back');
     run();
   }
   function calculatePressed() {
@@ -324,11 +324,11 @@
   }
 
   async function excel() {
-    const d = ui.date, day = peek(d), prev = C.before(S, S.branch, d);
+    const d = ui.date, day = peek(d);
     const sold = day.sales.map(s => { const r = recipe(s.recipe); return { name: r ? r.name : 'Deleted dish', size: r && r.sizes.length > 1 ? r.sizes[s.size] : '', qty: s.qty }; });
     const full = x => toDate(x).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-    const wb = Excel.dayWorkbook(ExcelJS, { branch: branchName(), date: full(d), prevDate: prev && full(prev.date), closed: !!day.closing, rows: C.table(S, S.branch, d), sold });
-    download(`${branchName().replace(/[^\w -]/g, '') || 'Branch'} ${day.closing ? 'stock' : 'stock check'} ${d}.xlsx`, new Blob([await wb.xlsx.writeBuffer()], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    const wb = Excel.dayWorkbook(ExcelJS, { branch: branchName(), date: full(d), rows: C.table(S, S.branch, d), sold });
+    download(`${branchName().replace(/[^\w -]/g, '') || 'Branch'} stock ${d}.xlsx`, new Blob([await wb.xlsx.writeBuffer()], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
   }
   async function download(name, blob) {
     if (native) {
@@ -422,10 +422,10 @@
     else if (d.delb) { const b = S.branches.find(x => x.id === d.delb); ask(`Delete ${esc(b.name)}?`, 'All its days are deleted. This cannot be undone.', 'Delete branch', () => { S.branches = S.branches.filter(x => x !== b); delete S.days[b.id]; if (S.branch === b.id) S.branch = null; save(); render(); }); }
   });
 
-  // Matches the count against the last closing while she types
+  // Matches the actual remaining against what should remain while she types
   document.addEventListener('input', e => {
     const el = e.target, d = el.dataset;
-    if (d.f === 'avail') { const it = item(d.i), v = C.amountIn(el.value, it.unit), p = C.before(S, S.branch, ui.date), last = p && p.closing[d.i]; $(`[data-gap="${d.i}"]`).innerHTML = v == null || last == null ? '' : gapText(C.round(v - last), it.unit); }
+    if (d.f === 'left') { const it = item(d.i), v = C.amountIn(el.value, it.unit), last = peek(ui.date).closing[d.i]; $(`[data-gap="${d.i}"]`).innerHTML = v == null || last == null ? '' : gapText(C.round(v - last), it.unit); }
     else if (el.id === 'q') { ui.q = el.value; paintMenu(); } else if (el.id === 'find') { ui.find = el.value; paintHand(); }
   });
   document.addEventListener('change', e => {
@@ -436,10 +436,10 @@
     else if (el.id === 'restore') { restore(el.files[0]); el.value = ''; }
     else if (el.id === 'only') { ui.only = el.value; paintMenu(); }
     else if (d.f) {
-      const it = item(d.i), v = C.amountIn(el.value, it.unit), o = dayOf(ui.date)[d.f];
+      const it = item(d.i), v = C.amountIn(el.value, it.unit), day = dayOf(ui.date), o = day[d.f] = day[d.f] || {};
       if (el.value.trim() && (v == null || v < 0)) { toast(`Type an amount in ${it.unit === 'pcs' ? 'pieces' : it.unit}, like ${it.unit === 'pcs' ? '25' : '500 or 250+44'}.`); el.value = o[d.i] == null ? '' : o[d.i]; el.dispatchEvent(new Event('input', { bubbles: true })); return; }
       if (v == null) delete o[d.i]; else o[d.i] = v;
-      el.value = v == null ? '' : v; if (peek(ui.date).closing) finish(ui.date); paintProgress(); const mc = $('#match'); if (mc) mc.innerHTML = matchCard(ui.date, true); save();
+      el.value = v == null ? '' : v; if (peek(ui.date).closing) finish(ui.date); paintProgress(); const mc = $('#match'); if (mc) mc.innerHTML = matchCard(ui.date); save();
     }
     else if (d.sold) {
       const day = dayOf(ui.date), v = el.value.trim() ? C.toNum(el.value) : 0, z = +d.z;

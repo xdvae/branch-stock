@@ -2,9 +2,9 @@
 
 Daily stock for each branch, as an Android app and a web page. Home lists the branches. Open one, pick the day, then three steps:
 
-1. **Opening stock**: type Available and New stock for the 42 items, press Calculate. From the second day on, each Available is checked against the last closing stock and shows extra in green (+2) and missing in red (-1). That check can be downloaded as Excel straight away.
+1. **Opening stock**: type Available and New stock for the 42 items, press Calculate.
 2. **Sold**: upload the billing system's Order Type Wise Item Report, or type the amounts by hand.
-3. **Closing stock**: available + new - (dishes sold x their ingredients). Saved for the day, and downloadable as a formatted Excel file.
+3. **Remaining**: shows Used and Should remain (available + new - dishes sold x their ingredients). Type the Actual remaining, that night or the next morning. Missing shows in red (-1), extra in green (+2), a match is 0. The Excel has all of it. Each day stands alone; nothing carries over.
 
 ## Run it
 
@@ -23,7 +23,7 @@ The signing key is in the repository secrets `KEYSTORE_BASE64` and `KEYSTORE_PAS
 
 ## Rules worth knowing
 
-- A closing is saved as it was calculated. Editing a recipe later does not change past days; the day offers "Calculate again".
+- What should remain is saved as it was calculated. Editing a recipe later does not change past days; the day offers "Calculate again".
 - Half uses small bread, container M and glass 400. Full uses mid bread, container L and glass 500.
 - Zomato's "Regular" sandwich counts as Full. If a report gives no size, or a name that isn't on the menu, the app asks once and remembers.
 - "(Full and Extra Roasted Chicken)" counts as the dish plus the extra.

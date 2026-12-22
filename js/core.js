@@ -360,11 +360,12 @@
   }
 
   const listed = state => state.items.filter(i => !i.off);
-  // The last day before `date` that was calculated: its closing is what should be there next time
-  function before(state, branch, date) {
+  // The last day before `date` that was calculated but whose actual remaining was never typed in
+  function pending(state, branch, date) {
     const days = state.days[branch] || {}, d = Object.keys(days).filter(x => x < date && days[x].closing).sort().pop();
-    return d ? { date: d, closing: days[d].closing } : null;
+    return d && !counted(days[d]) ? d : null;
   }
+  const counted = day => !!day.left && Object.keys(day.left).length > 0;
   // available + new - used = closing, for every item on the list
   function calculate(state, day) {
     const u = usage(state, day.sales), closing = {}, used = {};
@@ -375,12 +376,12 @@
     }
     return { closing, used };
   }
-  // One row per item, ready for the screen and for Excel. gap < 0 means missing since the last closing.
+  // One row per item, ready for the screen and for Excel. closing = what should remain, left = what was really there, gap = left - closing. Each day stands alone.
   function table(state, branch, date) {
-    const day = (state.days[branch] || {})[date] || {}, prev = before(state, branch, date), n = (o, id) => (o && isNum(o[id]) ? o[id] : null);
+    const day = (state.days[branch] || {})[date] || {}, n = (o, id) => (o && isNum(o[id]) ? o[id] : null);
     return listed(state).map(item => {
-      const id = item.id, avail = n(day.avail, id), add = n(day.add, id), last = prev ? n(prev.closing, id) : null;
-      return { item, avail, add, total: avail == null && add == null ? null : round((avail || 0) + (add || 0)), used: n(day.used, id) || 0, closing: n(day.closing, id), last, gap: avail != null && last != null ? round(avail - last) : null };
+      const id = item.id, avail = n(day.avail, id), add = n(day.add, id), closing = n(day.closing, id), left = n(day.left, id);
+      return { item, avail, add, total: avail == null && add == null ? null : round((avail || 0) + (add || 0)), used: n(day.used, id) || 0, closing, left, gap: left != null && closing != null ? round(left - closing) : null };
     });
   }
 
@@ -394,6 +395,6 @@
     return { version: a.join('.'), url: apk.browser_download_url, sha256: String(apk.digest || '').replace(/^sha256:/, ''), notes: String(release.body || '').split(/\r?\n/).map(l => l.replace(/^\s*[-*#]+\s*/, '').trim()).filter(Boolean).slice(0, 12) };
   }
 
-  const api = { newer, norm, toNum, round, slug, amountIn, isTracker, parseTracker, mergeRecipes, isStock, findColumns, describe, parseSales, salesMeta, splitExtras, makeMatcher, usage, resolve, addSale, listed, before, calculate, table };
+  const api = { newer, norm, toNum, round, slug, amountIn, isTracker, parseTracker, mergeRecipes, isStock, findColumns, describe, parseSales, salesMeta, splitExtras, makeMatcher, usage, resolve, addSale, listed, pending, counted, calculate, table };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Core = api;
 })(typeof self !== 'undefined' ? self : this);

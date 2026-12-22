@@ -166,7 +166,10 @@ dialog::backdrop{background:rgb(10 30 22/.5)}
 #toast.on{opacity:1}
 
 .sm{display:none}
+.tag.good{background:var(--mint);color:var(--green-d)}
+.check td input{width:104px}
 @media(max-width:700px){
+  .check th{font-size:.86rem;line-height:1.2}.check td input{width:74px}.check th,.check td{padding-left:4px;padding-right:4px}.check .close{font-size:1.08rem}
   h1{font-size:1.55rem}
   main{padding:16px 14px 90px}
   .top .in{padding:0 14px;min-height:56px}.sheet thead th{top:56px}
