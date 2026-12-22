@@ -1,0 +1,384 @@
+/* All the counting and file-reading rules. No page code in here, so it can be tested
+   with Node and reused as it is inside the Android app. */
+(function (root) {
+  'use strict';
+  const round = n => Math.round((n + Number.EPSILON) * 100) / 100;
+  const norm = s => String(s == null ? '' : s).toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim();
+  const isNum = v => typeof v === 'number' && isFinite(v);
+
+  function toNum(v) {
+    if (isNum(v)) return v;
+    if (v == null) return null;
+    const m = String(v).replace(/,/g, '').trim().match(/^x?\s*(-?\d+(?:\.\d+)?)\s*(?:x|nos?|pcs?|pc|g|gm|gms|ml|plates?|units?)?\.?$/i);
+    return m ? Number(m[1]) : null;
+  }
+
+  // An amount the way it is written on the count sheet, in the item's own unit:
+  // "250+44" 294, "2kg" 2000 (g items), "1.5 ltr" 1500 (ml items), "half" 0.5, a dash 0.
+  // null when it can't be turned into that unit ("1 bot" of something counted in grams).
+  const MEASURE = { kg: ['g', 1000], kgs: ['g', 1000], g: ['g', 1], gm: ['g', 1], gms: ['g', 1], gn: ['g', 1], l: ['ml', 1000], lt: ['ml', 1000], ltr: ['ml', 1000], ltrs: ['ml', 1000], litre: ['ml', 1000], liter: ['ml', 1000], ml: ['ml', 1], pc: ['pcs', 1], pcs: ['pcs', 1], piece: ['pcs', 1], pieces: ['pcs', 1] };
+  function amountIn(text, unit) {
+    if (isNum(text)) return text;
+    const t = String(text == null ? '' : text).toLowerCase().replace(/,/g, '').trim();
+    if (!t) return null;
+    if (/^[-–—_]+$/.test(t) || /^(nil|none|no)$/.test(t)) return 0;
+    let sum = 0;
+    for (const part of t.split('+')) {
+      const m = part.trim().match(/^(half|½|\d*\.?\d+)\s*([a-z]*)\.?$/);
+      if (!m) return null;
+      const n = /half|½/.test(m[1]) ? 0.5 : Number(m[1]), u = m[2] && MEASURE[m[2]];
+      if (m[2] && (!u || u[0] !== unit)) return null;
+      if (!m[2] && n === 0.5 && isNaN(m[1]) && unit !== 'pcs') return null;
+      sum += n * (u ? u[1] : 1);
+    }
+    return round(sum);
+  }
+
+  /* ---------- recipe tracker ---------- */
+
+  // Ingredients whose stock item depends on the size sold: [half/small, full/large]
+  const SIZED = [
+    [/^cont/, ['cont-m', 'cont-l']],
+    [/^glass/, ['glass-400', 'glass-500']],
+    [/pizza base/, ['pizza-m', 'pizza-l']],
+    [/burger bread/, ['burger', 'burger']],
+    [/bread/, ['small-bread', 'mid-bread']],
+  ];
+  // Spellings used in the tracker -> stock item id
+  const NAMES = [
+    [/haz+elnut|haazelnut/, 'hazelnut'], [/car[ae]m[ae]l/, 'caramel'], [/irish/, 'irish'],
+    [/lemon mint/, 'mint'], [/green apple/, 'green-apple'], [/le[a]?mon (ice )?tea/, 'lemon-tea'], [/peach/, 'peach-tea'],
+    [/black ?b+err?y/, 'blackberry'], [/blueberry/, 'blueberry'], [/strawberry/, 'strawberry'], [/cranberry/, 'cranberry'],
+    [/soya/, 'soya-chaap'], [/pan+eer makh/, 'paneer-makhni'], [/pan+eer/, 'paneer'], [/mushroom/, 'mushroom'],
+    [/five +beans?/, 'five-bean'], [/seekh/, 'seekh-kabab'], [/chicken makh/, 'chicken-makhni'], [/peri/, 'peri-peri'],
+    [/ter[iy]?[ay]*k[iy]/, 'chicken-teriyaki'], [/steam/, 'chicken-steam'], [/ro[a]?sted/, 'chicken-roasted'],
+    [/potato tikki/, 'potato-tikki'], [/veg patty/, 'veg-patty'], [/brow+n rice/, 'brown-rice'],
+    [/masala fr/, 'masala-fries'], [/sim(p)?le fr/, 'simple-fries'], [/brown pasta/, 'brown-pasta'],
+    [/sweet corn/, 'sweet-corn'], [/veggies/, 'veggies'], [/cheese/, 'cheese'],
+  ];
+  const slug = s => norm(s).replace(/ /g, '-');
+
+  function resolveIngredient(name, items) {
+    const n = norm(name);
+    const s = SIZED.find(([re]) => re.test(n));
+    if (s) return s[1].slice();
+    const hit = NAMES.find(([re]) => re.test(n));
+    if (hit) return [hit[1], hit[1]];
+    const own = items.find(i => norm(i.name) === n);
+    const id = own ? own.id : slug(name);
+    return [id, id];
+  }
+
+  function amount(v) {           // "70gm" -> 70, "100m" (typo) -> 100, "full" -> null
+    const m = String(v == null ? '' : v).match(/(\d+(?:\.\d+)?)/);
+    return m ? Number(m[1]) : null;
+  }
+  const sizeWord = v => { const n = norm(v); return /^(half|small)$/.test(n) ? 0 : /^(full|large)$/.test(n) ? 1 : null; };
+
+  const headerIndex = (rows, test) => rows.slice(0, 30).findIndex(r => r && test(r.map(norm)));
+
+  function isTracker(rows) { return headerIndex(rows, h => h.includes('menu item name') && h.includes('ingredient 1')) >= 0; }
+
+  function parseTracker(rows, items) {
+    const hi = headerIndex(rows, h => h.includes('menu item name') && h.includes('ingredient 1'));
+    if (hi < 0) return [];
+    const h = rows[hi].map(norm), col = n => h.indexOf(n);
+    const out = [];
+    for (const r of rows.slice(hi + 1)) {
+      const name = String(r[col('menu item name')] || '').trim();
+      if (!name) continue;
+      const category = String(r[col('category')] || '').replace(/^\d+\.\s*/, '').trim();
+      const variant = String(r[col('size variant')] || '').trim();
+      const combo = /combo|special/i.test(category);
+      const lines = [];
+      let differs = false;
+      for (let i = 1; i <= 5; i++) {
+        const c = col('ingredient ' + i), ing = c < 0 ? '' : String(r[c] || '').trim();
+        if (!ing) continue;
+        const raw = [r[c + 1], r[c + 2]], ids = resolveIngredient(ing, items);
+        const sized = SIZED.some(([re]) => re.test(norm(ing)));
+        const pair = raw.map((v, k) => {
+          if (sized) {
+            const w = sizeWord(v), a = amount(v);
+            const at = w != null ? w : a === 400 ? 0 : a === 500 ? 1 : k;
+            return { item: ids[at], qty: 1 };
+          }
+          return { item: ids[k], qty: amount(v) || 0 };
+        });
+        if (pair[0].item !== pair[1].item || pair[0].qty !== pair[1].qty) differs = true;
+        lines.push(pair);
+      }
+      const two = !combo && (variant.includes('/') || differs);
+      const words = /small/i.test(variant) ? ['Small', 'Large'] : ['Half', 'Full'];
+      const sizes = two ? words : ['One size'];
+      out.push({
+        id: String(r[col('item id')] || slug(name)).trim(), name, category,
+        sub: String(r[col('subcategory')] || '').trim(),
+        offer: String(r[col('offer details prep notes')] || '').trim(),
+        sizes, uses: sizes.map((_, k) => mergeLines(lines.map(p => p[k]))),
+      });
+    }
+    return out;
+  }
+  function mergeLines(lines) {
+    const m = new Map();
+    for (const l of lines) if (l.qty > 0) m.set(l.item, round((m.get(l.item) || 0) + l.qty));
+    return [...m].map(([item, qty]) => ({ item, qty }));
+  }
+
+  // Bring in a newer tracker. Dishes she edited in the app stay as they are unless that row changed in the file.
+  function mergeRecipes(state, parsed) {
+    let added = 0, updated = 0;
+    for (const p of parsed) {
+      const src = JSON.stringify([p.sizes, p.uses]);
+      const old = state.recipes.find(r => r.id === p.id);
+      if (!old) { state.recipes.push({ ...p, src }); added++; }
+      else if (old.src !== src) {
+        Object.assign(old, p, { src }); delete old.check; updated++;
+      }
+      for (const u of p.uses.flat()) if (!state.items.some(i => i.id === u.item)) {
+        const n = u.item.replace(/-/g, ' ');
+        state.items.push({ id: u.item, name: n[0].toUpperCase() + n.slice(1), unit: 'g', off: true });
+      }
+    }
+    return { added, updated };
+  }
+
+  /* ---------- stock sheet ---------- */
+
+  const stockHeader = h => h.includes('item') && h.includes('in stock');
+  const isStock = rows => headerIndex(rows, stockHeader) >= 0;
+
+  /* ---------- sales report ---------- */
+
+  const SIZE_TOKENS = {
+    half: 0, small: 0, sm: 0, s: 0, h: 0, medium: 0, med: 0, m: 0, regular: null, reg: null, '400ml': 0, '400': 0,
+    full: 1, large: 1, lg: 1, l: 1, f: 1, '500ml': 1, '500': 1,
+  };
+  const sizeOf = text => { for (const t of norm(text).split(' ')) if (SIZE_TOKENS[t] != null) return SIZE_TOKENS[t]; return null; };
+  const REGULAR = /\breg(ular)?\b/;
+
+  function lev(a, b) {
+    if (a === b) return 0;
+    if (Math.abs(a.length - b.length) > 2) return 9;
+    let p = Array.from({ length: b.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= a.length; i++) {
+      const c = [i];
+      for (let j = 1; j <= b.length; j++) c[j] = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] !== b[j - 1]));
+      p = c;
+    }
+    return p[b.length];
+  }
+  const near = (a, b) => a === b || a + 's' === b || b + 's' === a || (Math.min(a.length, b.length) >= 5 && lev(a, b) <= (Math.min(a.length, b.length) >= 8 ? 2 : 1));
+  const FILLER = new Set(['and', 'the', 'with', 'of', 'a']);
+  const FIX = { pesi: 'peri', veggies: 'veggie' };
+  const words = s => norm(s).split(' ').filter(w => w && !FILLER.has(w)).map(w => FIX[w] || w);
+
+  const KINDS = ['sandwich', 'salad', 'bowl', 'pizza', 'burger', 'shake', 'milkshake', 'smoothie', 'juice', 'coffee', 'pasta', 'fries', 'combo'];
+
+  function makeMatcher(state) {
+    const recs = state.recipes.map(r => ({ r, n: norm(r.name), w: words(r.name) }));
+    const df = {};
+    recs.forEach(x => new Set(x.w).forEach(w => { df[w] = (df[w] || 0) + 1; }));
+    const wt = w => {
+      let d = df[w];
+      if (!d) { const k = Object.keys(df).find(z => near(w, z)); d = k ? df[k] : 1; }
+      return Math.log(1 + recs.length / d);
+    };
+    const exact = n => { const x = recs.find(x => x.n === n); return x && x.r; };
+    // -> { recipe, size, sure }.  size is null when the dish has two sizes and the file does not say which.
+    return function match(name, sizeText) {
+      const n = norm(name);
+      const given = sizeText != null && String(sizeText).trim() ? sizeOf(sizeText) : null;
+      const finish = (r, inName, sure) => {
+        let s = given != null ? given : inName;
+        // Zomato sells sandwiches as Small and Regular, and prices Regular like the counter's Full.
+        // For other dishes "Regular" could be either size, so it is asked once and remembered.
+        if (s == null && /sandwich/i.test(r.name) && REGULAR.test(norm(name) + ' ' + norm(sizeText))) s = 1;
+        const same = r.sizes.length === 1 || JSON.stringify(r.uses[0]) === JSON.stringify(r.uses[1]);
+        return { recipe: r.id, size: s == null && same ? 0 : s == null ? null : Math.min(s, r.sizes.length - 1), sure };
+      };
+      const known = (state.aliases || {})[n];
+      if (known) {
+        const r = state.recipes.find(r => r.id === known.recipe), z = sizeOf(name);
+        if (r) return finish(r, z != null ? z : known.size == null ? null : known.size, true);
+      }
+      let r = exact(n);
+      if (r) return finish(r, null, true);
+      const bare = n.split(' ').filter(t => !(t in SIZE_TOKENS)).join(' ');
+      const inName = sizeOf(name);
+      if (bare && bare !== n && (r = exact(bare))) return finish(r, inName, true);
+      const q = words(bare || n);
+      if (!q.length) return { recipe: null, size: null, sure: false };
+      const scored = recs.map(x => {
+        const left = x.w.slice(); let hit = 0;
+        for (const w of q) { const k = left.findIndex(z => near(w, z)); if (k >= 0) { hit += wt(left[k]); left.splice(k, 1); } }
+        // A sandwich is never a bowl, however alike the rest of the name is
+        const kinds = a => KINDS.filter(k => a.some(w => near(w, k))), kq = kinds(q), kx = kinds(x.w);
+        const clash = kq.length && kx.length && !kq.some(k => kx.includes(k)) ? 0.7 : 1;
+        const tot = a => a.reduce((s, w) => s + wt(w), 0);
+        return { r: x.r, s: clash * 2 * hit / (tot(q) + tot(x.w)) };
+      }).sort((a, b) => b.s - a.s);
+      const [a, b] = scored;
+      if (!a || a.s < 0.5) return { recipe: null, size: null, sure: false };
+      return finish(a.r, inName, a.s >= 0.93 && a.s - b.s > 0.04);
+    };
+  }
+
+  const H = {
+    name: /^(menu )?(item|items|dish|dishes|product|products|particular|particulars|menu|description)( name| names)?$|^menu item|^name$/,
+    qty: /qty|quantity|^sold$|^count$|^nos?$|units|pcs|orders|^sale$|^sales$/,
+    size: /^(size|variant|variation|portion|size variant|serving|type)$/,
+    money: /amount|price|rate|value|revenue|₹|\brs\b|cost/,
+  };
+
+  // Branch and period, when the billing system prints them above the table
+  function salesMeta(rows) {
+    const after = label => {
+      for (const r of rows.slice(0, 12)) for (let i = 0; r && i < r.length; i++) if (norm(r[i]) === label) return r.slice(i + 1).find(v => v != null && String(v).trim() !== '');
+    };
+    const when = v => { const m = String(v == null ? '' : v).match(/(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})(?:\s+(\d{1,2}))?/); return m && { date: `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`, hour: +(m[4] || 0) }; };
+    const outlet = after('outlet') || after('branch'), from = when(after('from') || after('date')), to = when(after('to'));
+    const days = from && to ? Math.round((Date.parse(to.date) - Date.parse(from.date)) / 864e5) : 0;
+    return { outlet: outlet ? String(outlet).trim() : null, date: from ? from.date : null, to: days > 1 || (days === 1 && to.hour >= 9) ? to.date : null };
+  }
+
+  // "Sandwich (Full and Extra Roasted Chicken)" sold 2 -> the sandwich x2 and the extra x2.
+  // The same extra on several dishes becomes one line.
+  function splitExtras(lines) {
+    const out = [], extras = new Map();
+    const extra = (name, size, qty, on) => {
+      const k = norm(name + ' ' + size), o = extras.get(k);
+      if (o) { o.qty = round(o.qty + qty); o.on += on; } else { const n = { name, size, qty, on }; extras.set(k, n); }
+    };
+    for (const l of lines) {
+      const m = l.name.match(/^(.*)\(([^()]*\bextra\b[^()]*)\)\s*$/i);
+      if (m) {
+        const parts = m[2].split(/\s*(?:,|\+|&|\band\b(?=\s+extra\b))\s*/i).filter(Boolean), own = parts.filter(p => !/^extra\b/i.test(p));
+        out.push({ ...l, name: m[1].trim() + (own.length ? ` (${own.join(', ')})` : '') });
+        parts.filter(p => /^extra\b/i.test(p)).forEach(p => extra(p, '', l.qty, l.qty));
+      } else if (/^extra\b/i.test(l.name)) extra(l.name, l.size, l.qty, 0);
+      else out.push(l);
+    }
+    return out.concat([...extras.values()]);
+  }
+
+  // Rows of a sheet -> [{ name, size, qty }]. `.total` is the report's own total, to check against.
+  function parseSales(rows, state) {
+    rows = rows.filter(r => r && r.some(v => v != null && String(v).trim() !== ''));
+    const known = (() => { const m = makeMatcher(state); return v => typeof v === 'string' && /[a-z]{3}/i.test(v) && !!m(v).recipe; })();
+    let start = 0, c = null;
+    for (let i = 0; i < Math.min(rows.length, 30) && !c; i++) {
+      let h = rows[i].map(norm);
+      const name = h.findIndex(x => H.name.test(x));
+      if (name < 0) continue;
+      // Two-row heading: order types on top, Qty / Price / Total underneath
+      const under = rows[i + 1], two = under && !norm(under[name]) && under.map(norm).some(x => H.qty.test(x));
+      if (two) h = Array.from({ length: Math.max(h.length, under.length) }, (_, k) => (k === name ? h[k] : norm(under[k])));
+      const lo = h.findIndex(x => /^(half|small)( qty| quantity| sold)?$/.test(x)), hi = h.findIndex(x => /^(full|large)( qty| quantity| sold)?$/.test(x));
+      const cols = h.map((x, k) => k).filter(k => k !== name && H.qty.test(h[k]) && !(H.money.test(h[k])));
+      const all = cols.find(k => /^total (sold|qty|quantity)|^(sold|qty|quantity) total/.test(h[k]));
+      if (lo >= 0 && hi >= 0) c = { name, lo, hi };
+      else if (cols.length) c = { name, qty: all != null ? [all] : two ? cols : [cols[0]], size: h.findIndex((x, k) => k !== name && H.size.test(x)) };
+      if (c) start = i + (two ? 2 : 1);
+    }
+    if (!c) {                       // no headings: names are the column that looks like the menu, amounts the first number column after it
+      const width = Math.max(0, ...rows.map(r => r.length)), body = rows.slice(0, 40);
+      const score = f => Array.from({ length: width }, (_, k) => body.filter(r => f(r[k])).length);
+      const names = score(known), name = names.indexOf(Math.max(...names, 0));
+      if (!width || !names[name]) return [];
+      const nums = score(v => toNum(v) != null).map((n, k) => (k === name ? 0 : n));
+      let qty = nums.findIndex((n, k) => k > name && n >= names[name] * 0.6);
+      if (qty < 0) qty = nums.findIndex(n => n >= names[name] * 0.6);
+      if (qty < 0) return [];
+      const size = Array.from({ length: width }, (_, k) => k).find(k => k !== name && k !== qty && body.filter(r => typeof r[k] === 'string' && norm(r[k]) in SIZE_TOKENS).length > 0);
+      c = { name, qty: [qty], size: size == null ? -1 : size };
+    }
+    const out = [], sum = r => { const v = c.qty.map(k => toNum(r[k])).filter(isNum); return v.length ? round(v.reduce((a, b) => a + b, 0)) : null; };
+    let total = null;
+    for (const r of rows.slice(start)) {
+      const name = String(r[c.name] == null ? '' : r[c.name]).trim();
+      if (/^(grand )?total/i.test(name) && c.qty) total = sum(r);
+      if (!name || /^(grand |sub )?total/i.test(name)) continue;
+      const push = (q, size) => { const n = toNum(q); if (n != null && n > 0) out.push({ name, size, qty: n }); };
+      if (c.lo != null) { push(r[c.lo], 'half'); push(r[c.hi], 'full'); }
+      else push(sum(r), c.size >= 0 ? String(r[c.size] == null ? '' : r[c.size]) : '');
+    }
+    out.total = total;
+    return out;
+  }
+
+  /* ---------- the sums ---------- */
+
+  function usage(state, sales) {      // -> { itemId: { qty, from: [{ name, size, sold, qty }] } }
+    const byId = new Map(state.recipes.map(r => [r.id, r])), out = {};
+    for (const s of sales || []) {
+      const r = byId.get(s.recipe);
+      if (!r) continue;
+      const k = Math.min(s.size || 0, r.sizes.length - 1);
+      for (const l of r.uses[k] || []) {
+        const o = out[l.item] || (out[l.item] = { qty: 0, from: [] }), q = round(l.qty * s.qty);
+        o.qty = round(o.qty + q);
+        o.from.push({ name: r.name, size: r.sizes.length > 1 ? r.sizes[k] : '', sold: s.qty, each: l.qty, qty: q });
+      }
+    }
+    return out;
+  }
+
+  // The report's lines -> what sold, plus the questions only a person can answer.
+  // Answers are kept in state.aliases, so each question is asked once.
+  function resolve(state, lines) {
+    const match = makeMatcher(state), sales = [], ask = [], left = [];
+    for (const l of splitExtras(lines)) {
+      const known = (state.aliases || {})[norm(l.name)];
+      if (known && known.skip) { left.push({ name: l.name, qty: l.qty }); continue; }
+      const m = match(l.name, l.size);
+      if (!m.recipe || !m.sure) ask.push({ kind: 'dish', name: l.name, qty: l.qty, guess: m.recipe });
+      else if (m.size == null) ask.push({ kind: 'size', name: l.name, qty: l.qty, recipe: m.recipe });
+      else addSale(sales, m.recipe, m.size, l.qty);
+    }
+    return { sales, ask, left };
+  }
+  function addSale(sales, recipe, size, qty) {
+    const o = sales.find(s => s.recipe === recipe && s.size === size);
+    if (o) o.qty = round(o.qty + qty); else sales.push({ recipe, size, qty });
+  }
+
+  const listed = state => state.items.filter(i => !i.off);
+  // The last day before `date` that was calculated: its closing is what should be there next time
+  function before(state, branch, date) {
+    const days = state.days[branch] || {}, d = Object.keys(days).filter(x => x < date && days[x].closing).sort().pop();
+    return d ? { date: d, closing: days[d].closing } : null;
+  }
+  // available + new - used = closing, for every item on the list
+  function calculate(state, day) {
+    const u = usage(state, day.sales), closing = {}, used = {};
+    for (const i of listed(state)) {
+      const q = u[i.id] ? u[i.id].qty : 0;
+      if (q) used[i.id] = q;
+      closing[i.id] = round((day.avail[i.id] || 0) + (day.add[i.id] || 0) - q);
+    }
+    return { closing, used };
+  }
+  // One row per item, ready for the screen and for Excel. gap < 0 means missing since the last closing.
+  function table(state, branch, date) {
+    const day = (state.days[branch] || {})[date] || {}, prev = before(state, branch, date), n = (o, id) => (o && isNum(o[id]) ? o[id] : null);
+    return listed(state).map(item => {
+      const id = item.id, avail = n(day.avail, id), add = n(day.add, id), last = prev ? n(prev.closing, id) : null;
+      return { item, avail, add, total: avail == null && add == null ? null : round((avail || 0) + (add || 0)), used: n(day.used, id) || 0, closing: n(day.closing, id), last, gap: avail != null && last != null ? round(avail - last) : null };
+    });
+  }
+
+  // A GitHub release -> { version, url, sha256, notes } if it is newer than `now` and has an APK
+  function newer(release, now) {
+    const v = t => { const m = String(t || '').match(/^v?(\d+)\.(\d+)\.(\d+)$/); return m && m.slice(1).map(Number); };
+    const a = v(release.tag_name), b = v(now), apk = (release.assets || []).find(x => /\.apk$/.test(x.name));
+    if (!a || !b || !apk || release.draft || release.prerelease) return null;
+    const d = [0, 1, 2].map(i => a[i] - b[i]).find(x => x) || 0;
+    if (d <= 0) return null;
+    return { version: a.join('.'), url: apk.browser_download_url, sha256: String(apk.digest || '').replace(/^sha256:/, ''), notes: String(release.body || '').split(/\r?\n/).map(l => l.replace(/^\s*[-*#]+\s*/, '').trim()).filter(Boolean).slice(0, 12) };
+  }
+
+  const api = { newer, norm, toNum, round, slug, amountIn, isTracker, parseTracker, mergeRecipes, isStock, parseSales, salesMeta, splitExtras, makeMatcher, usage, resolve, addSale, listed, before, calculate, table };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Core = api;
+})(typeof self !== 'undefined' ? self : this);

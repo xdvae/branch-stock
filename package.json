@@ -1,0 +1,10 @@
+{
+  "name": "branch-stock",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "start": "npx --yes serve .",
+    "test": "node --test test/*.test.js",
+    "build": "node tools/bundle.js"
+  }
+}

@@ -1,0 +1,12 @@
+node_modules/
+dist/
+*.ods
+*.xlsx
+branch-stock-backup-*.json
+shots/
+android/.gradle/
+android/build/
+android/app/build/
+android/app/src/main/assets/
+*.jks
+*.apk

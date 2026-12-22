@@ -1,0 +1,41 @@
+# Branch Stock
+
+Daily stock for each branch, as an Android app and a web page. Home lists the branches. Open one, pick the day, then three steps:
+
+1. **Opening stock**: type Available and New stock for the 42 items, press Calculate. From the second day on, each Available is checked against the last closing stock and shows what is missing.
+2. **Sold**: upload the billing system's Order Type Wise Item Report, or type the amounts by hand.
+3. **Closing stock**: available + new - (dishes sold x their ingredients). Saved for the day, and downloadable as a formatted Excel file.
+
+## Run it
+
+- `npm run build` makes `dist/branch-stock.html`, the whole app in one file. Double-click to open.
+- `npm test` runs the tests.
+
+Data is stored in the browser (IndexedDB) on that device only. Settings has backup and restore.
+
+## Publish an update
+
+1. Change `version` in `package.json` (1.0.0 to 1.0.1).
+2. Write what changed in `docs/release-notes.md`. The app shows this text.
+3. Push to `main`. GitHub tests the app, builds a signed APK and publishes it. Phones find it under Settings, Check for updates.
+
+The signing key is in the repository secrets `KEYSTORE_BASE64` and `KEYSTORE_PASSWORD`. Keep your own copy: without the same key, phones refuse updates and the app has to be reinstalled, losing its data.
+
+## Rules worth knowing
+
+- A closing is saved as it was calculated. Editing a recipe later does not change past days; the day offers "Calculate again".
+- Half uses small bread, container M and glass 400. Full uses mid bread, container L and glass 500.
+- Zomato's "Regular" sandwich counts as Full. If a report gives no size, or a name that isn't on the menu, the app asks once and remembers.
+- "(Full and Extra Roasted Chicken)" counts as the dish plus the extra.
+
+## Code
+
+| File | What it does |
+| --- | --- |
+| `js/core.js` | Recipes, report reading and all the sums. No page code |
+| `js/excel.js` | The Excel download |
+| `js/app.js` | The screens |
+| `js/seed.js` | Starting items and menu, made by `node tools/build-seed.js <tracker.ods>` |
+| `android/` | The Android app: a small shell that shows the page, picks and saves files, installs updates |
+| `test/phone.mjs` | Runs the app on an emulator |
+| `vendor/` | SheetJS 0.20.3 (reads Excel), ExcelJS 4 (writes it) |

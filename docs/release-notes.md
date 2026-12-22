@@ -1,0 +1,4 @@
+- First Android version
+- Home screen with all your branches
+- Excel files save to Downloads and can be shared from the app
+- Check for updates in Settings

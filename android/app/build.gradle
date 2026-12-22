@@ -1,0 +1,46 @@
+import groovy.json.JsonSlurper
+
+plugins { id 'com.android.application' }
+
+// One version number for everything: package.json
+def version = new JsonSlurper().parse(file('../../package.json')).version
+def (major, minor, patch) = version.tokenize('.')*.toInteger()
+
+android {
+    namespace 'com.xdvae.branchstock'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'com.xdvae.branchstock'
+        minSdk 26
+        targetSdk 35
+        versionName version
+        versionCode major * 10000 + minor * 100 + patch
+    }
+    signingConfigs {
+        release {
+            // The key lives in the repository's Actions secrets, never in the code
+            if (System.getenv('KEYSTORE_FILE')) {
+                storeFile file(System.getenv('KEYSTORE_FILE'))
+                storePassword System.getenv('KEYSTORE_PASSWORD')
+                keyAlias 'branchstock'
+                keyPassword System.getenv('KEYSTORE_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            signingConfig System.getenv('KEYSTORE_FILE') ? signingConfigs.release : null
+            minifyEnabled false
+        }
+    }
+    buildFeatures { buildConfig true }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
+
+// The page is the bundled web app
+tasks.register('webApp', Copy) {
+    from('../../dist') { include 'branch-stock.html'; rename { 'index.html' } }
+    into 'src/main/assets'
+    doFirst { if (!file('../../dist/branch-stock.html').exists()) throw new GradleException('Run "npm run build" first') }
+}
+preBuild.dependsOn 'webApp'
