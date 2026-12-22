@@ -40,7 +40,7 @@
       const val = { last: x.last, open: x.avail, add: x.add || 0, gap: x.gap, total: x.total, used: x.used, left: x.closing };
       cols.forEach(([c]) => { if (val[c] != null) ws.getCell(at(c)).numFmt = shape(val[c], c === 'gap'); });
       if (closed) ws.getCell(at('left')).font = font({ bold: true, color: { argb: x.closing < 0 ? RED : 'FF15211B' } });
-      if (x.gap) {
+      if (x.gap && L.gap) {
         const g = ws.getCell(at('gap')), more = x.gap > 0;
         g.font = font({ bold: true, color: { argb: more ? 'FF11703F' : RED } });
         g.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: more ? 'FFD5F0DF' : 'FFFBDAD7' } };
