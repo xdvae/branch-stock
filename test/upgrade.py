@@ -1,11 +1,11 @@
 # An update must never change her menu, items, branches or days. Runs before every release and blocks it on failure.
 # Fills each published version through its own screens, then opens the current build on the same storage.
 # npm run build && python3 test/upgrade.py   (needs: pip install playwright && playwright install chromium)
-import subprocess,json,sys,os,tempfile
+import subprocess,json,sys,os,re,tempfile
 from playwright.sync_api import sync_playwright
 R=os.path.dirname(os.path.dirname(os.path.abspath(__file__))); T=tempfile.mkdtemp(); GET="""async()=>{const db=await new Promise(r=>{const q=indexedDB.open('branch-stock',1);q.onsuccess=()=>r(q.result)});const v=await new Promise(r=>{const q=db.transaction('kv').objectStore('kv').get('state-2');q.onsuccess=()=>r(q.result)});db.close();return v}"""
 GETK=GET.replace("'state-2'","'copies'")
-new=open(R+'/dist/branch-stock.html').read(); bad=0
+new,k=re.subn(r"window\.APP_VERSION='[^']+'","window.APP_VERSION='999.0.0'",open(R+'/dist/branch-stock.html').read(),count=1); bad=0; assert k==1   # always newer than any published one
 tags=subprocess.run(['git','-C',R,'tag','-l','v*','--sort=v:refname'],capture_output=True,text=True,check=True).stdout.split()
 assert tags,'no published versions found: fetch the tags'
 with sync_playwright() as p:
@@ -21,6 +21,7 @@ with sync_playwright() as p:
             pg.goto('http://app.test/#/'); t(); pg.click('[data-a=add-branch]'); pg.fill('#nm',n); pg.click('#dlg [type=submit]'); t()
             pg.evaluate("document.querySelectorAll('[data-f=avail]').forEach((e,i)=>{e.value=String(900+i*3);e.dispatchEvent(new Event('change',{bubbles:true}))})"); pg.fill('[data-f=add][data-i=burger]','50'); pg.keyboard.press('Tab'); pg.click('[data-a=calculate]'); t()
             pg.click('[data-a=hand]'); pg.fill('#find','crispy'); pg.fill('[data-sold]','10'); pg.keyboard.press('Tab'); pg.click('[data-a=close-day]'); t()
+            if pg.locator('[data-a=rej-no]').count(): pg.click('[data-a=rej-no]'); t()
         if pg.locator('[data-f=left]').count(): pg.fill('[data-f=left][data-i=burger]','7'); pg.keyboard.press('Tab')
         # menu: change amounts, add a dish, delete a dish, confirm one; items: rename, add, switch off
         pg.goto('http://app.test/#/menu'); t(); pg.fill('#q','crispy potato'); pg.click('[data-dishedit]>>nth=0'); pg.fill('.lq>>nth=0','3'); pg.keyboard.press('Tab'); pg.fill('#rn','Crispy Burger HER NAME'); pg.click('#dlg [type=submit]'); t()
@@ -35,7 +36,7 @@ with sync_playwright() as p:
         n=(len(a['recipes']),len(a['items']),sum(len(x) for x in a['days'].values())); ok=all(same.values()) and al and shown and copied and not errs; bad+=not ok
         print('PASS' if ok else '**FAIL**',tag,'-> now | dishes,items,days',n,[k for k,v in same.items() if not v],'' if al else 'aliases changed','' if copied else 'no copy',errs)
     # go back to the copy after something was deleted
-    pg.goto('http://app.test/#/settings'); t(); pg.click('[data-delb]>>nth=0'); pg.click('#dlg [type=submit]'); t(); pg.click('summary:has-text("Copies made")'); pg.click('[data-copy="0"]'); pg.click('#dlg [type=submit]'); t(300)
+    pg.goto('http://app.test/#/settings'); t(); pg.click('[data-delb]>>nth=0'); pg.click('#dlg [type=submit]'); t(); pg.click('summary:has-text("Copies the app made")'); pg.click('[data-copy="1"]'); pg.click('#dlg [type=submit]'); t(300)
     y=pg.evaluate(GET); ok=all(json.dumps(a[k],sort_keys=True)==json.dumps(y[k],sort_keys=True) for k in ['items','recipes','branches','days']); bad+=not ok; print('PASS' if ok else '**FAIL**','going back to the copy')
     # reading fails at startup: nothing may be written over
     pg.add_init_script("if(location.hash==='#/broken'){IDBObjectStore.prototype.get=function(){throw Error('disk')}}"); pg.goto('about:blank'); pg.goto('http://app.test/#/broken'); t(2200); says='Could not open the saved data' in pg.inner_text('main'); pg.evaluate("location.hash='#/menu'"); t(); pg.goto('about:blank'); pg.goto('http://app.test/#/'); t(600); z=pg.evaluate(GET)

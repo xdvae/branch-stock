@@ -1,4 +1,6 @@
-- New last page: Used, Should remain, and a box for Actual remaining
-- Missing shows in red (-1), extra in green (+2)
-- The Excel has the branch and date on top, then Item, Available, New stock, Total, Used, Should remain, Actual remain and Difference
-- Each day is on its own, nothing carries over to the next day
+- Every amount box is a calculator: type 10+20 and it becomes 30
+- Available fills itself in from the last day's Actual remaining, and you can change it
+- After the sold report, the app asks if anything was rejected. Add as many items or dishes as you need
+- Rejected is taken off the stock and shows on its own in the Excel
+- Settings can export the menu and all data to one file, and import it again
+- Your menu and saved days stay as they are. The app now keeps a copy before every update

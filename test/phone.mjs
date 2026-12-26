@@ -33,10 +33,12 @@ await js("document.querySelectorAll('[data-f=avail]').forEach(e=>{e.value='1000'
 await click('[data-a=calculate]'); await until('sold step', () => js("!!document.querySelector('#drop')")); shot('3-sold');
 // A report made here, given to the page the way the file picker does
 await js(`(()=>{const w=XLSX.utils.book_new();XLSX.utils.book_append_sheet(w,XLSX.utils.aoa_to_sheet([['Item Name','Qty'],['Crispy Potato Burger',10]]),'A');const f=new File([XLSX.write(w,{type:'array',bookType:'xlsx'})],'sold.xlsx'),t=new DataTransfer();t.items.add(f);const i=document.querySelector('#file');i.files=t.files;i.dispatchEvent(new Event('change',{bubbles:true}))})()`);
+await until('rejected popup', () => js("!!document.querySelector('[data-a=rej-yes]')")); await wait(300); shot('3-rejected'); await click('[data-a=rej-yes]');
+await type('#rejq', 'burger bread'); await click('[data-pick]'); await type('[data-rq]', '1+1'); await wait(200); shot('3-rejected-list'); await click('#dlg [type=submit]');
 await until('closing', () => js("!!document.querySelector('[data-a=excel]')")); await wait(400); shot('4-closing');
 const close = n => js(`[...document.querySelectorAll('tbody tr')].find(r=>r.querySelector('b').textContent===${JSON.stringify(n)}).querySelector('.close').textContent`);
-ok('10 burgers: 1000 - 10 breads', (await close('Burger bread')) === '990');
-await type('[data-f=left][data-i=burger]', '992'); await type('[data-f=left][data-i=paneer]', '980'); await wait(300);
+ok('10 burgers and 2 rejected breads: 1000 - 12', (await close('Burger bread')) === '988');
+await type('[data-f=left][data-i=burger]', '980+10'); await type('[data-f=left][data-i=paneer]', '980'); await wait(300);
 ok('actual remaining: +2 and -20', /\+2 pcs extra/.test(await text('[data-gap=burger]')) && /-20 g missing/.test(await text('[data-gap=paneer]')));
 await click('[data-a=excel]'); await until('saved', () => js("document.querySelector('#dlg').open&&!!document.querySelector('[data-share]')")); shot('5-saved');
 ok('Excel is in Downloads', /Test branch stock .*\.xlsx/.test(sh('ls /sdcard/Download')), sh('ls -la /sdcard/Download'));

@@ -2,9 +2,11 @@
 
 Daily stock for each branch, as an Android app and a web page. Home lists the branches. Open one, pick the day, then three steps:
 
-1. **Opening stock**: type Available and New stock for the 42 items, press Calculate.
-2. **Sold**: upload the billing system's Order Type Wise Item Report, or type the amounts by hand.
-3. **Remaining**: shows Used and Should remain (available + new - dishes sold x their ingredients). Type the Actual remaining, that night or the next morning. Missing shows in red (-1), extra in green (+2), a match is 0. The Excel has all of it. Each day stands alone; nothing carries over.
+1. **Opening stock**: type Available and New stock for the 42 items, press Calculate. Available is filled in from the last day's Actual remaining and can be changed. If that Actual remaining is corrected later, amounts that were filled in follow; typed ones stay.
+2. **Sold**: upload the billing system's Order Type Wise Item Report, or type the amounts by hand. Then the app asks if anything was rejected: stock items or dishes, as many as needed.
+3. **Remaining**: shows Used and Should remain (available + new - used - rejected, where used is dishes sold x their ingredients). Type the Actual remaining, that night or the next morning. Missing shows in red (-1), extra in green (+2), a match is 0. The Excel has all of it.
+
+Every amount box is a calculator: 10+20, 10x12-5, (2+1)x10.
 
 ## Run it
 
@@ -23,7 +25,7 @@ The signing key is in the repository secrets `KEYSTORE_BASE64` and `KEYSTORE_PAS
 
 ## Her data and updates
 
-An update never touches saved menus, items, branches or days. `test/upgrade.py` fills every published version and opens the new one on top; if anything differs, nothing is published. The app also keeps a copy of everything from before each of the last three updates (Settings, Backup). Changes to `js/seed.js` only reach new installs.
+An update never touches saved menus, items, branches or days. `test/upgrade.py` fills every published version and opens the new one on top; if anything differs, nothing is published. The app also keeps a copy of everything from before an update, an import or deleting a branch, the last five (Settings). Export saves it all to one file outside the app, the only thing that survives uninstalling. Changes to `js/seed.js` only reach new installs.
 
 ## Rules worth knowing
 

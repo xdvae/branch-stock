@@ -85,8 +85,31 @@ test('actual remaining is matched with what should remain, each day on its own',
   d.left = { paneer: 780, mint: 500, burger: 12, irish: 0 };
   eq(['paneer', 'mint', 'burger', 'irish', 'peri-peri'].map(i => row(s, '2026-01-21', i).gap), [-20, 0, 2, 0, null]);
   eq([C.counted(d), C.pending(s, 'b', '2026-01-22')], [true, null]);
-  s.days.b['2026-01-22'] = { avail: { paneer: 700 }, add: {}, sales: [] };                 // nothing carries over
-  eq([row(s, '2026-01-22', 'paneer').gap, row(s, '2026-01-22', 'mint').avail, row(s, '2026-01-21', 'paneer').gap], [null, null, -20]);
+  s.days.b['2026-01-22'] = { avail: { paneer: 700 }, add: {}, sales: [] };
+  eq([row(s, '2026-01-22', 'paneer').gap, row(s, '2026-01-21', 'paneer').gap], [null, -20]);
+});
+test('every amount is a calculator', () => {
+  const t = (x, u = 'pcs') => C.amountIn(x, u);
+  eq(['2+1', '10+20', '10 - 3', '10x12', '10×12-5', '2+3*4', '(2+1)*10', '100/4', '100÷8', '1.5+1.5', '1,000+20', '7'].map(x => t(x)), [3, 30, 7, 120, 115, 14, 30, 25, 12.5, 3, 1020, 7]);
+  eq([t('2kg+500', 'g'), t('2kg x 3', 'g'), t('1.5 ltr', 'ml'), t('half+2')], [2500, 6000, 1500, 2.5]);
+  eq(['10+', '+', '5/0', '(2+1', '2 3', 'abc', '10**2', '1+2)'].map(x => t(x)), Array(8).fill(null)); eq(t('-'), 0);
+});
+test('actual remaining becomes the next available, and stays editable', () => {
+  const s = S(), a = D(s, '2026-01-25', { avail: { paneer: 1000, mint: 500, burger: 10 } }), A = i => row(s, '2026-01-26', i);
+  eq([A('paneer').avail, C.carry(s, 'b', '2026-01-26')], [null, null]);                       // not counted yet, so nothing to fill in
+  a.left = { paneer: 780, mint: 500, burger: 0 };
+  eq([A('paneer').avail, A('paneer').auto, A('burger').avail, A('irish').avail], [780, true, 0, null]); eq(C.carry(s, 'b', '2026-01-26').date, '2026-01-25'); eq(C.carry(s, 'b', '2026-01-25'), null);
+  const b = s.days.b['2026-01-26'] = { avail: { paneer: 700 }, add: { mint: 5 }, sales: [] };
+  eq([A('paneer').avail, A('paneer').auto, A('mint').total], [700, false, 505]);             // typed wins
+  Object.assign(b, { opened: true, auto: { mint: true } }); b.avail.mint = 500; a.left.mint = 480; a.left.paneer = 1;
+  eq([C.follow(s, 'b', '2026-01-25'), b.avail], ['2026-01-26', { paneer: 700, mint: 480 }]); eq(C.follow(s, 'b', '2026-01-25'), null);
+  eq(row(s, '2026-01-27', 'mint').avail, null);                                              // the 26th is not counted yet: never skip back to the 25th
+});
+test('20 there, 15 used, 2 rejected: 17 used, 3 should remain', () => {
+  const s = S(), f = rec(s, 'Crispy Potato Burger');
+  const d = D(s, '2026-01-25', { avail: { burger: 20, 'veg-patty': 20, paneer: 500 }, sales: [{ recipe: f, size: 0, qty: 15 }], rejected: [{ recipe: f, size: 0, qty: 2 }, { item: 'paneer', qty: 120 }] });
+  const b = row(s, '2026-01-25', 'burger'), p = row(s, '2026-01-25', 'paneer');
+  eq([b.used, b.rejected, b.out, b.closing], [15, 2, 17, 3]); eq([p.used, p.rejected, p.closing], [0, 120, 380]); eq(d.closing['veg-patty'], 3);
 });
 test('a saved closing does not move when a recipe is edited later', () => {
   const s = S(), f = rec(s, 'Fresh Paneer Bowl'); D(s, '2026-01-01', { avail: { paneer: 1000 }, sales: [{ recipe: f, size: 0, qty: 4 }] });
@@ -100,15 +123,15 @@ test('questions are asked once, then remembered', () => {
 });
 test('Excel: available, new, total, used, should remain, actual remaining, difference', async () => {
   const ExcelJS = require('../vendor/exceljs.min.js'), { dayWorkbook } = require('../js/excel.js'), s = S();
-  D(s, '2026-01-21', { avail: { paneer: 1000, burger: 10, mint: 1500 }, add: { paneer: 200 }, sales: [{ recipe: rec(s, 'Fresh Paneer Bowl'), size: 0, qty: 4 }] }).left = { paneer: 780, burger: 12, mint: 1500 };
-  const w = new ExcelJS.Workbook(); await w.xlsx.load(await dayWorkbook(ExcelJS, { branch: 'B', date: 'Wednesday', rows: C.table(s, 'b', '2026-01-21'), sold: [{ name: 'X', size: 'Half', qty: 2 }] }).xlsx.writeBuffer());
+  D(s, '2026-01-21', { avail: { paneer: 1000, burger: 10, mint: 1500 }, add: { paneer: 200 }, sales: [{ recipe: rec(s, 'Fresh Paneer Bowl'), size: 0, qty: 4 }], rejected: [{ item: 'paneer', qty: 50 }] }).left = { paneer: 730, burger: 12, mint: 1500 };
+  const w = new ExcelJS.Workbook(); await w.xlsx.load(await dayWorkbook(ExcelJS, { branch: 'B', date: 'Wednesday', rows: C.table(s, 'b', '2026-01-21'), sold: [{ name: 'X', size: 'Half', qty: 2 }], rejected: [{ name: 'Paneer', size: 'g', qty: 50 }] }).xlsx.writeBuffer());
   const ws = w.getWorksheet('Stock'), find = n => { for (let r = 6; r < 60; r++) if (String(ws.getCell(r, 1).value).startsWith(n + ' (')) return ws.getRow(r); };
-  eq(ws.getRow(5).values.slice(1), ['Item', 'Available', 'New stock', 'Total', 'Used', 'Should remain', 'Actual remain', 'Difference']); eq(['A1', 'A2', 'A3'].map(a => ws.getCell(a).text), ['Daily stock report', 'Branch:  B', 'Date:  Wednesday']); eq(w.worksheets.map(x => x.name), ['Stock', 'Sold']);
-  const p = find('Paneer'), n = p.number, v = [2, 3, 4, 5, 6, 7, 8].map(i => p.getCell(i).value);
-  eq(v.map(x => (x && x.formula ? x.result : x)), [1000, 200, 1200, 400, 800, 780, -20]); eq([v[2], v[4], v[6]].map(x => x.formula), [`B${n}+C${n}`, `D${n}-E${n}`, `G${n}-F${n}`]);
-  eq([p.getCell(8).font.color.argb, p.getCell(8).numFmt], ['FFB42318', '+#,##0;-#,##0;0']);
-  const b = find('Burger bread').getCell(8), i = find('Irish');
-  eq([b.value.result, b.font.color.argb, find('Mint').getCell(8).value.result || 0, i.getCell(7).value || null, i.getCell(8).value || null], [2, 'FF11703F', 0, null, null]);
+  eq(ws.getRow(5).values.slice(1), ['Item', 'Available', 'New stock', 'Total', 'Used', 'Rejected', 'Total used', 'Should remain', 'Actual remain', 'Difference']); eq(['A1', 'A2', 'A3'].map(a => ws.getCell(a).text), ['Daily stock report', 'Branch:  B', 'Date:  Wednesday']); eq(w.worksheets.map(x => x.name), ['Stock', 'Sold', 'Rejected']);
+  const p = find('Paneer'), n = p.number, v = [2, 3, 4, 5, 6, 7, 8, 9, 10].map(i => p.getCell(i).value);
+  eq(v.map(x => (x && x.formula ? x.result : x)), [1000, 200, 1200, 400, 50, 450, 750, 730, -20]); eq([v[2], v[5], v[6], v[8]].map(x => x.formula), [`B${n}+C${n}`, `E${n}+F${n}`, `D${n}-G${n}`, `I${n}-H${n}`]);
+  eq([p.getCell(10).font.color.argb, p.getCell(10).numFmt], ['FFB42318', '+#,##0;-#,##0;0']);
+  const b = find('Burger bread').getCell(10), i = find('Irish');
+  eq([b.value.result, b.font.color.argb, find('Mint').getCell(10).value.result || 0, i.getCell(9).value || null, i.getCell(10).value || null], [2, 'FF11703F', 0, null, null]);
 });
 test('updates: only a newer, finished release with an APK counts', () => {
   const rel = (tag, o) => ({ tag_name: tag, body: '## New\n- Faster\n', assets: [{ name: 'branch-stock.apk', browser_download_url: 'https://github.com/x', digest: 'sha256:ab' }], ...o });

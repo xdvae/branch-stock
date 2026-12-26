@@ -109,6 +109,19 @@ td input::placeholder{font-weight:400;color:#a3b0a9}
 .close{font-size:1.18rem;font-weight:700}
 .usedbtn{background:none;border:0;padding:6px 0;cursor:pointer;text-decoration:underline;text-decoration-color:var(--field);text-underline-offset:4px}
 
+/* rejected */
+.rejbar{margin-bottom:14px;flex-wrap:nowrap}.rejn{display:block;font-size:.84rem;font-weight:600;white-space:nowrap}
+#rejlist:empty{display:none}#rejlist{display:grid;gap:8px}
+.rejrow{display:grid;grid-template-columns:minmax(0,1fr) 96px 28px 40px;gap:8px;align-items:center}.rejrow small{display:block}.rejrow input{width:100%;text-align:right;font-weight:600}
+.picks{max-height:min(300px,38dvh);overflow:auto;border:1px solid var(--line);border-radius:10px}
+.picks .soft{flex:none}.picks button{display:flex;width:100%;align-items:center;line-height:1.3;justify-content:space-between;gap:12px;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);padding:12px 14px;min-height:46px;cursor:pointer}.picks button:hover{background:var(--mint)}.picks p{padding:14px}
+
+/* + - x / above the phone's number keyboard */
+#calc{display:none;position:fixed;left:0;right:0;bottom:0;z-index:30;gap:8px;align-items:center;padding:8px 12px;background:#dfe7e2;border-top:1px solid var(--field)}#calc.on{display:flex}
+#calc output{flex:1;font-weight:700;font-size:1.1rem;white-space:nowrap;overflow:hidden}
+#calc button{min-width:46px;min-height:44px;border:1px solid var(--field);border-radius:10px;background:var(--paper);font-size:1.3rem;font-weight:600}#calc .ok{font-size:1rem;padding:0 14px;background:var(--green);border-color:var(--green);color:#fff}
+[data-calc]{scroll-margin:130px 0 90px}
+
 /* the one action, always in reach */
 .act{position:sticky;bottom:0;z-index:3;margin:18px -24px 0;padding:14px 24px;background:var(--bg);border-top:1px solid var(--line);display:flex;align-items:center;gap:16px}
 .act .btn{margin-left:auto}

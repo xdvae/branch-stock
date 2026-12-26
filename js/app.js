@@ -77,6 +77,8 @@
       : `<a class="back" href="#/" aria-label="All branches">${I.back}</a><b class="title">${page === 'menu' ? 'Menu' : 'Settings'}</b>`;
   }
 
+  // Once there is work to lose, ask for an export once a week
+  const oldBackup = () => Object.values(S.days).some(b => Object.values(b).some(x => x.closing)) && (!S.lastBackup || S.lastBackup <= shift(today(), -7));
   function homePage() {
     const t = today();
     main.innerHTML = `<div class="head first"><div><h1>Branches</h1><p>${long(t)}</p></div></div>
@@ -86,6 +88,8 @@
       return `<li><button data-open="${b.id}"><span class="who"><b>${esc(b.name)}</b><span class="st ${state[0]}">${state[1]}</span></span>${miss ? `<span class="tag bad">${miss} missing</span>` : ''}${I.next}</button></li>`;
     }).join('')}</ul>` : '<p class="soft" style="margin-bottom:14px">Add your first branch to begin. The menu and items are already in.</p>'}
       <button class="btn add ${S.branches.length ? '' : 'main'}" data-a="add-branch">${I.plus}Add a branch</button>
+      ${S.branches.length ? '' : '<p class="or"><button class="link" data-a="restore">Import a file exported earlier</button></p>'}
+      ${oldBackup() ? `<div class="note row" style="margin-top:22px"><p>${S.lastBackup ? `Last export of the menu and data: <b>${short(S.lastBackup)}</b>.` : 'The menu and data are only on this phone.'} Export a copy to keep safe.</p><button class="btn push" data-a="backup">Export</button></div>` : ''}
       ${update.found ? `<div class="note good row" style="margin-top:22px"><p><b>Version ${esc(update.found.version)} is ready.</b></p><button class="btn push" data-a="see-update">See update</button></div>` : ''}`;
   }
 
@@ -110,16 +114,16 @@
       ${miss.length ? `<h3 class="red">${miss.length} missing</h3>${list(miss, 'red')}` : ''}${more.length ? `<h3 class="green">${more.length} extra</h3>${list(more, 'green')}` : ''}</section>`;
   }
   // One box to type an amount in. Shared by available, new stock and actual remaining.
-  const box = (f, r, label, hint) => `<input data-f="${f}" data-i="${r.item.id}" data-k="${f}-${r.item.id}" value="${r[f] == null ? '' : r[f]}" placeholder="${hint}" inputmode="tel" autocomplete="off" enterkeyhint="next" aria-label="${esc(r.item.name)}, ${label}">`;
+  const box = (f, r, label, hint) => `<input data-f="${f}" data-i="${r.item.id}" data-k="${f}-${r.item.id}" value="${r[f] == null ? '' : r[f]}" data-calc="${r.item.unit}" placeholder="${hint}" inputmode="tel" autocomplete="off" enterkeyhint="next" aria-label="${esc(r.item.name)}, ${label}">`;
   function openingStep(d) {
-    const rows = C.table(S, S.branch, d), late = C.pending(S, S.branch, d);
-    return `<div class="head"><div><h1>${long(d)}</h1><p>Type what is available, and any new stock that came in.</p></div></div>
-      ${late ? `<div class="note row"><p>The actual remaining for <b>${short(late)}</b> isn't entered yet.</p><button class="btn push" data-day="${late}">Enter it</button></div>` : ''}
+    const rows = C.table(S, S.branch, d), late = C.pending(S, S.branch, d), from = rows.some(r => r.auto) && C.carry(S, S.branch, d);
+    return `<div class="head"><div><h1>${long(d)}</h1><p>${from ? `Available is filled in from the actual remaining of <b>${short(from.date)}</b>. Change anything you like, and add new stock.` : 'Type what is available, and any new stock that came in.'}</p></div></div>
+      ${late ? `<div class="note row"><p>The actual remaining for <b>${short(late)}</b> isn't entered yet. Enter it and Available here fills itself in.</p><button class="btn push" data-day="${late}">Enter it</button></div>` : ''}
       <div class="sheet"><table><thead><tr><th>Item</th><th>Available</th><th>New stock</th></tr></thead><tbody>${rows.map(r => `<tr><td><b>${esc(r.item.name)}</b> <span class="unit">${esc(r.item.unit)}</span></td><td>${box('avail', r, 'available', '0')}</td><td>${box('add', r, 'new stock', '0')}</td></tr>`).join('')}</tbody></table></div>
       <div class="act"><span id="count"></span><div class="meter"><span id="bar"></span></div><button class="btn main big" data-a="calculate">Calculate</button></div>`;
   }
   function paintProgress() {
-    const l = C.listed(S), a = peek(ui.date)[$('[data-f=left]') ? 'left' : 'avail'] || {}, n = l.filter(i => a[i.id] != null).length;
+    const f = $('[data-f=left]') ? 'left' : 'avail', l = C.table(S, S.branch, ui.date), n = l.filter(r => r[f] != null).length;
     $('#count').textContent = `${n} of ${l.length} entered`; $('#bar').style.width = `${100 * n / l.length}%`;
   }
 
@@ -154,26 +158,27 @@
   function paintHand() {
     const day = peek(ui.date), q = C.norm(ui.find), sold = (r, k) => (day.sales.find(s => s.recipe === r.id && s.size === k) || {}).qty, cats = new Map();
     S.recipes.filter(r => !q || C.norm(r.name).includes(q)).forEach(r => cats.set(r.category, (cats.get(r.category) || []).concat(r)));
-    $('#hand').innerHTML = [...cats].map(([c, l]) => `<h3 class="cat">${esc(c)}</h3><div class="sheet"><table><tbody>${l.flatMap(r => r.sizes.map((s, k) => `<tr><td>${k ? '' : `<b>${esc(r.name)}</b>`}</td><td class="soft">${r.sizes.length > 1 ? s : ''}</td><td style="width:120px"><input data-sold="${r.id}" data-z="${k}" data-k="h-${r.id}-${k}" inputmode="decimal" placeholder="0" value="${sold(r, k) || ''}" aria-label="${esc(r.name)} ${r.sizes.length > 1 ? s : ''}, sold"></td></tr>`)).join('')}</tbody></table></div>`).join('') || '<p>No dish matches.</p>';
+    $('#hand').innerHTML = [...cats].map(([c, l]) => `<h3 class="cat">${esc(c)}</h3><div class="sheet"><table><tbody>${l.flatMap(r => r.sizes.map((s, k) => `<tr><td>${k ? '' : `<b>${esc(r.name)}</b>`}</td><td class="soft">${r.sizes.length > 1 ? s : ''}</td><td style="width:120px"><input data-sold="${r.id}" data-z="${k}" data-k="h-${r.id}-${k}" data-calc="pcs" inputmode="tel" placeholder="0" value="${sold(r, k) || ''}" aria-label="${esc(r.name)} ${r.sizes.length > 1 ? s : ''}, sold"></td></tr>`)).join('')}</tbody></table></div>`).join('') || '<p>No dish matches.</p>';
     $('#handsum').textContent = `${num(soldQty(day))} sold`;
   }
 
   /* ---------- 3. what should remain, and what really does ---------- */
   function closingStep(d) {
     const day = peek(d), rows = C.table(S, S.branch, d), below = rows.filter(r => r.closing < 0);
-    const now = C.calculate(S, day), stale = rows.some(r => (now.used[r.item.id] || 0) !== r.used);
-    const none = [...new Set(day.sales.map(s => recipe(s.recipe)).filter(r => r && !r.uses.flat().length).map(r => r.name))];
-    const doubt = day.sales.map(x => [recipe(x.recipe), x.qty]).filter(x => x[0] && x[0].check);
-    const off = Object.entries(C.usage(S, day.sales)).filter(([id]) => item(id).off);
+    const now = C.calculate(S, day), stale = rows.some(r => (now.used[r.item.id] || 0) !== r.used || (now.rej[r.item.id] || 0) !== r.rejected), rejd = day.rejected || [], back = rejd.filter(x => x.recipe);
+    const none = [...new Set(day.sales.concat(back).map(s => recipe(s.recipe)).filter(r => r && !r.uses.flat().length).map(r => r.name))];
+    const doubt = day.sales.concat(back.filter(x => !day.sales.some(y => y.recipe === x.recipe))).map(x => [recipe(x.recipe), x.qty]).filter(x => x[0] && x[0].check);
+    const off = [...Object.entries(C.usage(S, day.sales)), ...Object.entries(C.wasted(S, back))].filter(([id]) => item(id).off);
     return `<div class="head"><div><h1>Remaining, ${short(d)}</h1><p>${plural(soldQty(day), 'item')} sold. ${day.blind ? 'The report has no branch or date inside, so make sure it was the right file.' : "Type what is really there. It saves as you type, and you can do it the next morning."}</p></div></div>
       ${(day.warn || []).map(w => `<div class="note"><p>${esc(w)}</p></div>`).join('')}
       ${stale ? '<div class="note row"><p>The menu has changed since this was calculated.</p><button class="btn push" data-a="close-day">Calculate again</button></div>' : ''}
-      ${doubt.length ? `<div class="card doubt"><h3>${plural(doubt.length, 'recipe')} to confirm</h3><p class="soft">These were sold, but their recipe looks incomplete. Until you confirm, what should remain can be wrong.</p>${doubt.map(([r, q]) => `<div><p><b>${esc(r.name)}</b> <span class="soft">${num(q)} sold. Now takes: ${uses(r.uses.flat().length ? r.uses[0] : [])}</span></p>${checkNote(r)}</div>`).join('')}</div>` : ''}
+      ${doubt.length ? `<div class="card doubt"><h3>${plural(doubt.length, 'recipe')} to confirm</h3><p class="soft">These were sold or rejected, but their recipe looks incomplete. Until you confirm, what should remain can be wrong.</p>${doubt.map(([r, q]) => `<div><p><b>${esc(r.name)}</b> <span class="soft">${num(q)} sold. Now takes: ${uses(r.uses.flat().length ? r.uses[0] : [])}</span></p>${checkNote(r)}</div>`).join('')}</div>` : ''}
       ${below.length ? `<div class="note bad"><h3 class="red">${plural(below.length, 'item')} below zero</h3><p>The dishes sold need more than there was. Check the count, the new stock, or the recipe.</p></div>` : ''}
+      <section class="card row rejbar"><div><b>Rejected</b><p class="soft">${rejd.length ? rejText(rejd) : 'Nothing'}</p></div><button class="btn push" data-a="rejected">${rejd.length ? 'Edit' : 'Add'}</button></section>
       <div class="sheet check"><table><thead><tr><th>Item</th><th class="lg">Available</th><th class="lg">New stock</th><th class="lg">Total</th><th>Used</th><th>Should remain</th><th>Actual remaining</th></tr></thead><tbody>${rows.map(r => `<tr><td><b>${esc(r.item.name)}</b> <span class="unit">${esc(r.item.unit)}</span><span data-gap="${r.item.id}">${r.gap == null ? '' : gapText(r.gap, r.item.unit)}</span></td><td class="lg">${num(r.avail || 0)}</td><td class="lg">${r.add ? num(r.add) : '<span class="soft">0</span>'}</td><td class="lg">${num(r.total || 0)}</td>
-        <td>${r.used ? `<button class="usedbtn" data-used="${r.item.id}" aria-label="${num(r.used)} used, show dishes">${num(r.used)}</button>` : '<span class="soft">0</span>'}</td><td class="close ${r.closing < 0 ? 'red' : ''}">${num(r.closing)}</td><td>${box('left', r, 'actual remaining', '')}</td></tr>`).join('')}</tbody></table></div>
+        <td>${r.out ? `<button class="usedbtn" data-used="${r.item.id}" aria-label="${num(r.out)} used, show dishes">${num(r.out)}</button>${r.rejected ? `<small class="amber rejn">${num(r.rejected)} rejected</small>` : ''}` : '<span class="soft">0</span>'}</td><td class="close ${r.closing < 0 ? 'red' : ''}">${num(r.closing)}</td><td>${box('left', r, 'actual remaining', '')}</td></tr>`).join('')}</tbody></table></div>
       <div id="match">${matchCard(d)}</div>
-      ${none.length ? `<details class="card"><summary>${plural(none.length, 'dish', 'dishes')} sold with no recipe</summary><p>Nothing was taken off the stock for: ${none.map(esc).join(', ')}. Add ingredients under Menu.</p></details>` : ''}
+      ${none.length ? `<details class="card"><summary>${plural(none.length, 'dish', 'dishes')} with no recipe</summary><p>Nothing was taken off the stock for: ${none.map(esc).join(', ')}. Add ingredients under Menu.</p></details>` : ''}
       ${off.length ? `<details class="card"><summary>Also used, but not on your list</summary><p>${off.map(([id, u]) => `${esc(item(id).name)} ${amt(id, u.qty)}`).join(', ')}. You can add these to the list under Settings.</p></details>` : ''}
       <div class="act"><span id="count"></span><div class="meter"><span id="bar"></span></div><button class="btn main big" data-a="excel">${I.down}Download Excel</button></div>`;
   }
@@ -207,8 +212,8 @@
   function settingsPage() {
     main.innerHTML = `<h1 class="vh">Settings</h1>
       <section><h2>App updates</h2><div class="card" style="margin-top:12px" id="updates">${updateCard()}</div></section>
-      <section class="block"><h2>Backup</h2><div class="card" style="margin-top:12px"><p>Everything saves by itself, on this device only. Download a backup every week.</p><div class="row" style="margin-top:14px"><button class="btn main" data-a="backup">Download backup</button><button class="btn" data-a="restore">Restore a backup</button><span class="soft">${S.lastBackup ? `Last one: ${short(S.lastBackup)}` : 'None yet'}</span></div>
-        ${copies.length ? `<details style="margin-top:16px"><summary>Copies made before each update</summary>${copies.map((c, n) => `<div class="row" style="margin-top:10px"><span>Before version ${esc(c.version)}, ${short(c.date)}</span><button class="link push" data-copy="${n}">Go back to this</button></div>`).join('')}</details>` : ''}</div></section>
+      <section class="block"><h2>Export menu and data</h2><div class="card" style="margin-top:12px"><p>One file with the whole menu, items, branches and every day. Keep it somewhere safe, like Google Drive or WhatsApp. If the app is ever deleted, import the file and everything is back.</p><div class="row" style="margin-top:14px"><button class="btn main" data-a="backup">Export</button><button class="btn" data-a="restore">Import</button><span class="soft">${S.lastBackup ? `Last export: ${short(S.lastBackup)}` : 'Not exported yet'}</span></div>
+        ${copies.length ? `<details style="margin-top:16px"><summary>Copies the app made by itself</summary>${copies.map((c, n) => `<div class="row" style="margin-top:10px"><span>${esc(c.label)}, ${short(c.date)}</span><button class="link push" data-copy="${n}">Go back to this</button></div>`).join('')}</details>` : ''}</div></section>
       <section class="block"><h2>Branches</h2><div class="sheet"><ul class="list">${S.branches.map(b => `<li class="row"><b>${esc(b.name)}</b><button class="link push" data-ren="${b.id}">Rename</button><button class="link danger" data-delb="${b.id}">Delete</button></li>`).join('') || '<li class="soft">No branches yet.</li>'}</ul></div><p style="margin-top:12px"><button class="btn" data-a="add-branch">Add a branch</button></p></section>
       <section class="block"><h2>Items to count every day</h2><div class="sheet"><ul class="list">${S.items.map(i => `<li class="row"><label class="row" style="flex:1"><input type="checkbox" data-on="${i.id}" data-k="on-${i.id}" ${i.off ? '' : 'checked'} style="width:22px;min-height:22px;accent-color:var(--green)"> <span>${esc(i.name)} <span class="unit">${esc(i.unit)}</span></span></label><button class="link" data-itemedit="${i.id}" aria-label="Edit ${esc(i.name)}">Edit</button></li>`).join('')}</ul></div><p style="margin-top:12px"><button class="btn" data-a="new-item">Add an item</button></p></section>
       <section class="block"><h2>Menu file and remembered answers</h2><div class="card row"><button class="btn" data-a="menu-file">Update menu from her tracker file</button><button class="btn" data-a="forget">Ask me the report questions again</button></div></section>`;
@@ -243,7 +248,7 @@
   }
   function paintIngs() {
     const one = draft.sizes.length === 1;
-    $('#ings').innerHTML = `<div class="ing ${one ? 'one' : ''} soft"><span>Ingredient</span>${draft.sizes.map(s => `<span>${one ? 'Amount' : s}</span>`).join('')}<span></span></div>` + draft.lines.map((l, n) => `<div class="ing ${one ? 'one' : ''}" data-l="${n}"><select class="li" aria-label="Ingredient"><option value="">Choose</option>${S.items.map(i => `<option value="${i.id}" ${i.id === l.item ? 'selected' : ''}>${esc(i.name)} (${esc(i.unit)})</option>`).join('')}</select>${draft.sizes.map((s, k) => `<input class="lq" data-s="${k}" inputmode="decimal" value="${l.q[k] == null ? '' : l.q[k]}" aria-label="${s} amount">`).join('')}<button type="button" class="x" data-delline="${n}" aria-label="Remove ingredient">×</button></div>`).join('');
+    $('#ings').innerHTML = `<div class="ing ${one ? 'one' : ''} soft"><span>Ingredient</span>${draft.sizes.map(s => `<span>${one ? 'Amount' : s}</span>`).join('')}<span></span></div>` + draft.lines.map((l, n) => `<div class="ing ${one ? 'one' : ''}" data-l="${n}"><select class="li" aria-label="Ingredient"><option value="">Choose</option>${S.items.map(i => `<option value="${i.id}" ${i.id === l.item ? 'selected' : ''}>${esc(i.name)} (${esc(i.unit)})</option>`).join('')}</select>${draft.sizes.map((s, k) => `<input class="lq" data-s="${k}" data-calc="${esc(item(l.item).unit)}" inputmode="decimal" value="${l.q[k] == null ? '' : l.q[k]}" aria-label="${s} amount">`).join('')}<button type="button" class="x" data-delline="${n}" aria-label="Remove ingredient">×</button></div>`).join('');
   }
   function editItem(id) {
     const i = id ? item(id) : { name: '', unit: 'g' }, used = id && S.recipes.some(r => r.uses.flat().some(l => l.item === id));
@@ -259,16 +264,48 @@
   /* ---------- the day's work ---------- */
   // Works out and stores the closing. Called again whenever a finished day is changed.
   function finish(d) { const day = dayOf(d); Object.assign(day, C.calculate(S, day)); }
-  function closeDay() {
+  function closeDay(fresh) {
     const d = ui.date, day = dayOf(d);
     const run = () => { finish(d); ui.hand = false; save(); go(d, 3); scrollTo(0, 0); };
-    if (!day.sales.length) return ask('Nothing sold on this day?', 'No sold items are entered, so what should remain will be the same as the total.', 'Yes, nothing sold', run, 'Go back');
-    run();
+    const next = () => (day.rejected || (day.closing && !fresh) ? run() : askRejected(run));
+    if (!day.sales.length) return ask('Nothing sold on this day?', 'No sold items are entered, so what should remain will be the same as the total.', 'Yes, nothing sold', next, 'Go back');
+    next();
   }
+
+  /* ---------- rejected: dishes sent back, or stock thrown away ---------- */
+  let rej = [], afterRej = null, picks = [];
+  function askRejected(then) {
+    afterRej = then;
+    show(`<div class="dh"><h2>Was anything rejected?</h2><p>Dishes sent back or stock thrown away. It is taken off the stock too.</p></div><div class="df"><button class="btn main" type="button" data-a="rej-yes">Yes, add it</button><button class="btn" type="button" data-a="rej-no">No, nothing</button></div>`);
+  }
+  function editRejected() {
+    rej = (peek(ui.date).rejected || []).map(x => ({ ...x }));
+    show(`<div class="dh"><h2>What was rejected?</h2><p class="soft">Add as many as you need. A dish takes its ingredients off the stock.</p></div><div class="db"><div id="rejlist"></div>
+      <input type="search" id="rejq" placeholder="Find a stock item or dish" autocomplete="off" aria-label="Find a stock item or dish"><div id="rejres" class="picks"></div></div>${foot('Save')}`, true, () => {
+      const bad = rej.findIndex(x => !(x.qty > 0)); if (bad >= 0) { rej.tried = true; paintRej(); $$('[data-rq]')[bad].focus(); return; }
+      const then = afterRej; dayOf(ui.date).rejected = rej.slice(); close(); then();
+    });
+    paintRej(); paintPicks();
+  }
+  const rejName = x => { if (x.item) return item(x.item).name; const r = recipe(x.recipe); return r ? r.name + (r.sizes.length > 1 ? ` (${r.sizes[x.size]})` : '') : 'Deleted dish'; };
+  const rejUnit = x => (x.item ? item(x.item).unit : 'pcs');
+  const rejText = l => l.map(x => `${esc(rejName(x))}: ${num(x.qty)}${x.item ? ' ' + esc(rejUnit(x)) : ''}`).join(', ');
+  function paintRej() {
+    $('#rejlist').innerHTML = rej.map((x, n) => `<div class="rejrow"><span><b>${esc(rejName(x))}</b>${rej.tried && !(x.qty > 0) ? '<small class="red">Type how many</small>' : ''}</span><input data-rq="${n}" data-calc="${esc(rejUnit(x))}" inputmode="tel" autocomplete="off" value="${x.qty == null ? '' : x.qty}" aria-label="${esc(rejName(x))}, how many rejected"><span class="unit">${x.item ? esc(rejUnit(x)) : ''}</span><button type="button" class="x" data-delrej="${n}" aria-label="Remove ${esc(rejName(x))}">×</button></div>`).join('');
+  }
+  function paintPicks() {
+    const q = C.norm($('#rejq').value), hit = t => !q || C.norm(t).includes(q);
+    picks = [...C.listed(S).map(i => ({ item: i.id })), ...S.recipes.flatMap(r => r.sizes.map((_, k) => ({ recipe: r.id, size: k })))].filter(x => hit(rejName(x)) && !rej.some(y => y.item === x.item && y.recipe === x.recipe && y.size === x.size));
+    $('#rejres').innerHTML = picks.map((x, n) => `<button type="button" data-pick="${n}"><span>${esc(rejName(x))}</span><span class="soft">${x.item ? `Stock, ${esc(rejUnit(x))}` : 'Dish'}</span></button>`).join('') || '<p class="soft">Nothing matches.</p>';
+  }
+
   function calculatePressed() {
-    const d = ui.date, day = dayOf(d), empty = C.listed(S).filter(i => day.avail[i.id] == null);
-    const next = () => { day.opened = true; if (day.closing) finish(d); save(); go(d, day.closing ? 3 : 2); scrollTo(0, 0); };
-    if (empty.length === C.listed(S).length) return toast('Type what is available first.');
+    const d = ui.date, day = dayOf(d), rows = C.table(S, S.branch, d), empty = rows.filter(r => r.avail == null).map(r => r.item);
+    const next = () => {
+      rows.filter(r => r.auto).forEach(r => { day.avail[r.item.id] = r.avail; (day.auto = day.auto || {})[r.item.id] = true; });
+      day.opened = true; if (day.closing) finish(d); save(); go(d, day.closing ? 3 : 2); scrollTo(0, 0);
+    };
+    if (empty.length === rows.length) return toast('Type what is available first.');
     if (empty.length) return ask(`${plural(empty.length, 'item')} not counted`, `${empty.slice(0, 6).map(i => esc(i.name)).join(', ')}${empty.length > 6 ? ` and ${empty.length - 6} more` : ''}. Count ${empty.length === 1 ? 'it' : 'them'} as 0?`, 'Yes, count as 0', () => { empty.forEach(i => { day.avail[i.id] = 0; }); next(); }, 'Go back');
     next();
   }
@@ -322,14 +359,15 @@
     if (r.ask.length) { save(); ui.hand = false; go(d, 2); return; }
     day.sales = r.sales; delete day.lines; if (r.left.length) day.warn.push(`Left out, not on the menu: ${r.left.map(l => `${l.name} (${num(l.qty)})`).join(', ')}.`);
     if (!day.sales.length) { save(); go(d, 2); return toast('None of these dishes are on the menu.'); }
-    closeDay();
+    if (!(day.rejected || []).length) delete day.rejected;      // a new report, so ask again
+    if (day.closing) finish(d); save(); render(); closeDay(true);
   }
 
   async function excel() {
     const d = ui.date, day = peek(d);
     const sold = day.sales.map(s => { const r = recipe(s.recipe); return { name: r ? r.name : 'Deleted dish', size: r && r.sizes.length > 1 ? r.sizes[s.size] : '', qty: s.qty }; });
     const full = x => toDate(x).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-    const wb = Excel.dayWorkbook(ExcelJS, { branch: branchName(), date: full(d), rows: C.table(S, S.branch, d), sold });
+    const wb = Excel.dayWorkbook(ExcelJS, { branch: branchName(), date: full(d), rows: C.table(S, S.branch, d), sold, rejected: (day.rejected || []).map(x => ({ name: rejName(x), size: x.item ? rejUnit(x) : 'dish', qty: x.qty })) });
     download(`${branchName().replace(/[^\w -]/g, '') || 'Branch'} stock ${d}.xlsx`, new Blob([await wb.xlsx.writeBuffer()], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
   }
   async function download(name, blob) {
@@ -370,9 +408,10 @@
     if (!native) { location.href = f.url; return; }
     update.state = 'loading'; update.pct = 0; paintUpdate(); native.update(f.url, f.sha256);
   }
+  const backedUp = () => { S.lastBackup = today(); save(); render(); };
   // Called by the Android side
   window.BranchStockApp = {
-    saved: (name, uri) => show(`<div class="dh"><h2>Saved</h2><p>${esc(name)} is in your Downloads folder.</p></div><div class="df"><button class="btn main" type="button" data-share="${esc(uri)}">Share</button><button class="btn" type="button" data-openfile="${esc(uri)}">Open</button><button class="btn" type="button" data-a="cancel">Done</button></div>`),
+    saved: (name, uri) => { const b = /\.json$/.test(name); if (b) backedUp(); show(`<div class="dh"><h2>${b ? 'Exported' : 'Saved'}</h2><p>${esc(name)} is in your Downloads folder.${b ? ' Press Share and send it to Google Drive or WhatsApp too, so it is safe even if the phone is lost.' : ''}</p></div><div class="df"><button class="btn main" type="button" data-share="${esc(uri)}">Share</button><button class="btn" type="button" data-openfile="${esc(uri)}">Open</button><button class="btn" type="button" data-a="cancel">Done</button></div>`); },
     message: t => toast(t),
     progress: p => { update.pct = p; paintUpdate(); },
     updateFailed: why => { update.state = 'failed'; update.why = why; paintUpdate(); },
@@ -387,7 +426,8 @@
   };
 
   const ACT = {
-    cancel: close, calculate: calculatePressed, 'close-day': closeDay, excel, upload: () => $('#file').click(),
+    cancel: close, calculate: calculatePressed, 'close-day': () => closeDay(), 'rej-yes': editRejected, 'rej-no': () => { const then = afterRej; dayOf(ui.date).rejected = []; close(); then(); },
+    rejected: () => { afterRej = () => { finish(ui.date); save(); render(); }; editRejected(); }, excel, upload: () => $('#file').click(),
     hand: () => { ui.hand = true; ui.find = ''; render(); }, report: () => { ui.hand = false; render(); },
     'drop-report': () => { const x = dayOf(ui.date); delete x.lines; delete x.count; save(); render(); },
     answered: () => {
@@ -401,7 +441,7 @@
     'add-line': () => { draft.lines.push({ item: '', q: draft.sizes.map(() => null) }); paintIngs(); $$('.li').pop().focus(); },
     'del-dish': () => { const r = recipe(draft.id); ask(`Delete ${esc(r.name)}?`, 'Closed days keep their numbers.', 'Delete dish', () => { S.recipes = S.recipes.filter(x => x !== r); for (const k in S.aliases) if (S.aliases[k].recipe === r.id) delete S.aliases[k]; save(); render(); }); },
     'del-item': () => { const i = item(draft.id); ask(`Delete ${esc(i.name)}?`, 'It disappears from every branch and every day.', 'Delete item', () => { S.items = S.items.filter(x => x !== i); save(); render(); }); },
-    backup: () => { S.lastBackup = today(); download(`branch-stock-backup-${today()}.json`, new Blob([JSON.stringify(S)], { type: 'application/json' })); save(); render(); },
+    backup: () => { download(`branch-stock-backup-${today()}.json`, new Blob([JSON.stringify(S)], { type: 'application/json' })); if (!native) backedUp(); },
     restore: () => $('#restore').click(), 'menu-file': () => $('#menufile').click(),
     forget: () => ask('Ask the questions again?', 'Your saved answers about sizes and dish names are cleared.', 'Clear answers', () => { S.aliases = JSON.parse(JSON.stringify(SEED.aliases)); save(); toast('Cleared.'); }),
   };
@@ -414,21 +454,42 @@
     else if (d.day) { ui.hand = false; go(d.day); scrollTo(0, 0); }
     else if (d.step) { ui.hand = false; go(ui.date, d.step); }
     else if (d.ans) { answers[C.resolve(S, peek(ui.date).lines).ask[+d.ans].name] = d.v; const y = scrollY; render(); scrollTo(0, y); }
-    else if (d.used) { const u = C.usage(S, peek(ui.date).sales)[d.used] || { from: [] }; show(`<div class="dh"><h2>Where ${esc(item(d.used).name)} went</h2></div><table><thead><tr><th>Dish</th><th>Sold</th><th>Each</th><th>Used</th></tr></thead><tbody>${u.from.map(f => `<tr><td>${esc(f.name)} <span class="soft">${f.size}</span></td><td>${num(f.sold)}</td><td>${num(f.each)}</td><td><b>${num(f.qty)}</b></td></tr>`).join('')}</tbody></table><div class="df"><button class="btn" type="button" data-a="cancel">Close</button></div>`, true); }
+    else if (d.used) {
+      const day = peek(ui.date), l = (o, w) => ((o[d.used] || {}).from || []).map(f => ({ ...f, w })), all = [...l(C.usage(S, day.sales)), ...l(C.wasted(S, day.rejected), true)];
+      show(`<div class="dh"><h2>Where ${esc(item(d.used).name)} went</h2></div><table><thead><tr><th>Dish</th><th>How many</th><th>Each</th><th>Used</th></tr></thead><tbody>${all.map(f => `<tr><td>${esc(f.name)} <span class="soft">${esc(f.size)}</span>${f.w ? ' <span class="amber">rejected</span>' : ''}</td><td>${num(f.sold)}</td><td>${num(f.each)}</td><td><b>${num(f.qty)}</b></td></tr>`).join('')}</tbody></table><div class="df"><button class="btn" type="button" data-a="cancel">Close</button></div>`, true);
+    }
+    else if (d.pick) { rej.push({ ...picks[+d.pick], qty: null }); $('#rejq').value = ''; paintRej(); paintPicks(); $$('[data-rq]').pop().focus(); }
+    else if (d.delrej) { rej.splice(+d.delrej, 1); paintRej(); paintPicks(); }
+    else if (d.op) calcKey(d.op);
     else if (d.share) { native.share(d.share); } else if (d.openfile) { native.open(d.openfile); }
     else if (d.dishedit) editDish(d.dishedit); else if (d.itemedit) editItem(d.itemedit);
     else if (d.accept) { const r = recipe(d.accept); r.uses = r.check.uses; r.sizes = r.check.sizes; if (!r.uses.flat().length) r.fine = true; delete r.check; if (route().page === 'day' && peek(ui.date).closing) finish(ui.date); save(); render(); }
-    else if (d.copy) { const c = copies[+d.copy]; ask('Go back to this copy?', `The menu, items and days become what they were before version ${esc(c.version)} (${short(c.date)}). Anything entered after that is lost, so download a backup first.`, 'Go back to it', () => { S = JSON.parse(JSON.stringify(c.state)); S.aliases = { ...SEED.aliases, ...S.aliases }; save(); location.hash = '#/'; render(); toast('Done.'); }); }
+    else if (d.copy) { const c = copies[+d.copy]; ask('Go back to this copy?', `The menu, items and days become what they were then (${esc(c.label.toLowerCase())}, ${short(c.date)}). Anything entered after that is replaced.`, 'Go back to it', async () => { await putCopy('Before going back to a copy'); S = JSON.parse(JSON.stringify(c.state)); S.aliases = { ...SEED.aliases, ...S.aliases }; save(); location.hash = '#/'; render(); toast('Done.'); }); }
     else if (d.keep) { delete recipe(d.keep).check; save(); render(); }
     else if (d.delline) { draft.lines.splice(+d.delline, 1); paintIngs(); }
     else if (d.ren) { const b = S.branches.find(x => x.id === d.ren); askName('Rename branch', b.name, 'Save', v => { b.name = v; save(); render(); }); }
-    else if (d.delb) { const b = S.branches.find(x => x.id === d.delb); ask(`Delete ${esc(b.name)}?`, 'All its days are deleted. This cannot be undone.', 'Delete branch', () => { S.branches = S.branches.filter(x => x !== b); delete S.days[b.id]; if (S.branch === b.id) S.branch = null; save(); render(); }); }
+    else if (d.delb) { const b = S.branches.find(x => x.id === d.delb); ask(`Delete ${esc(b.name)}?`, 'All its days are deleted.', 'Delete branch', async () => { await putCopy(`Before deleting ${b.name}`); S.branches = S.branches.filter(x => x !== b); delete S.days[b.id]; if (S.branch === b.id) S.branch = null; save(); render(); }); }
   });
+
+  // Every amount box is a calculator: 10+20 becomes 30. On a phone the number keyboard hides + and -, so they sit in a strip above it.
+  const amount = (t, unit) => { const v = C.amountIn(t, unit); return v == null ? C.toNum(t) : v; };
+  const strip = document.createElement('div'); strip.id = 'calc'; strip.innerHTML = `<output></output>${[['+', 'plus'], ['-', 'minus'], ['×', 'times'], ['÷', 'divided by']].map(([o, n]) => `<button type="button" data-op="${o}" aria-label="${n}">${o === '-' ? '−' : o}</button>`).join('')}<button type="button" class="ok" data-op="done">Done</button>`;
+  const calcOn = () => { const a = document.activeElement; return a && a.dataset && a.dataset.calc != null ? a : null; };
+  function paintCalc() { const el = calcOn(), t = el ? el.value : '', v = el && /[^\d.,\s]/.test(t) ? amount(t, el.dataset.calc) : null; $('output', strip).textContent = v == null ? '' : `= ${num(v)}`; }
+  function calcKey(o) {
+    const el = calcOn(); if (!el) return; if (o === 'done') return el.blur();
+    const all = el.selectionStart === 0 && el.selectionEnd === el.value.length, at = all ? el.value.length : el.selectionStart;
+    el.setRangeText(o, at, all ? at : el.selectionEnd, 'end'); el.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  strip.addEventListener('mousedown', e => e.preventDefault());      // keeps the box, and the keyboard, open
+  document.addEventListener('focusin', () => { if (!calcOn() || !matchMedia('(pointer:coarse)').matches) return; (dlg.open ? dlg : document.body).append(strip); strip.classList.add('on'); paintCalc(); });
+  document.addEventListener('focusout', () => setTimeout(() => { if (!calcOn()) strip.classList.remove('on'); }));
 
   // Matches the actual remaining against what should remain while she types
   document.addEventListener('input', e => {
-    const el = e.target, d = el.dataset;
+    const el = e.target, d = el.dataset; if (d.calc) paintCalc();
     if (d.f === 'left') { const it = item(d.i), v = C.amountIn(el.value, it.unit), last = peek(ui.date).closing[d.i]; $(`[data-gap="${d.i}"]`).innerHTML = v == null || last == null ? '' : gapText(C.round(v - last), it.unit); }
+    else if (d.rq) { rej[+d.rq].qty = amount(el.value, d.calc); const w = $('.red', el.parentElement); if (w && rej[+d.rq].qty > 0) w.remove(); } else if (el.id === 'rejq') paintPicks();
     else if (el.id === 'q') { ui.q = el.value; paintMenu(); } else if (el.id === 'find') { ui.find = el.value; paintHand(); }
   });
   document.addEventListener('change', e => {
@@ -440,20 +501,26 @@
     else if (el.id === 'only') { ui.only = el.value; paintMenu(); }
     else if (d.f) {
       const it = item(d.i), v = C.amountIn(el.value, it.unit), day = dayOf(ui.date), o = day[d.f] = day[d.f] || {};
-      if (el.value.trim() && (v == null || v < 0)) { toast(`Type an amount in ${it.unit === 'pcs' ? 'pieces' : it.unit}, like ${it.unit === 'pcs' ? '25' : '500 or 250+44'}.`); el.value = o[d.i] == null ? '' : o[d.i]; el.dispatchEvent(new Event('input', { bubbles: true })); return; }
+      if (el.value.trim() && (v == null || v < 0)) { toast(`Type an amount in ${it.unit === 'pcs' ? 'pieces' : it.unit}, like ${it.unit === 'pcs' ? '25 or 10+20' : '500 or 250+44'}.`); el.value = o[d.i] == null ? '' : o[d.i]; el.dispatchEvent(new Event('input', { bubbles: true })); return; }
       if (v == null) delete o[d.i]; else o[d.i] = v;
-      el.value = v == null ? '' : v; if (peek(ui.date).closing) finish(ui.date); paintProgress(); const mc = $('#match'); if (mc) mc.innerHTML = matchCard(ui.date); save();
+      if (d.f === 'avail' && day.auto) delete day.auto[d.i];
+      const now = v == null && d.f === 'avail' ? C.table(S, S.branch, ui.date).find(r => r.item.id === d.i).avail : v; el.value = now == null ? '' : now;
+      if (day.closing) finish(ui.date);
+      if (d.f === 'left') { const next = C.follow(S, S.branch, ui.date); if (next && peek(next).closing) finish(next); }
+      paintProgress(); const mc = $('#match'); if (mc) mc.innerHTML = matchCard(ui.date); save();
     }
     else if (d.sold) {
-      const day = dayOf(ui.date), v = el.value.trim() ? C.toNum(el.value) : 0, z = +d.z;
-      if (v == null || v < 0) { toast('Type a number, like 5.'); return paintHand(); }
+      const day = dayOf(ui.date), v = el.value.trim() ? amount(el.value, 'pcs') : 0, z = +d.z;
+      if (v == null || v < 0) { toast('Type a number, like 5 or 2+3.'); return paintHand(); }
+      el.value = v || '';
       day.sales = day.sales.filter(s => !(s.recipe === d.sold && s.size === z)); if (v) day.sales.push({ recipe: d.sold, size: z, qty: v });
       delete day.count; if (day.closing) finish(ui.date); $('#handsum').textContent = `${num(soldQty(day))} sold`; save();
     }
+    else if (d.rq) { const v = amount(el.value, d.calc); rej[+d.rq].qty = v; el.value = v == null ? '' : v; }
     else if (d.dish) { answers[C.resolve(S, peek(ui.date).lines).ask[+d.dish].name] = el.value; }
     else if (d.on) { const i = item(d.on); if (el.checked) delete i.off; else i.off = true; save(); }
     else if (el.id === 'rz') { const z = el.value.split(','); draft.lines.forEach(l => { l.q = z.map((_, k) => (l.q[k] == null ? l.q[0] : l.q[k])); }); draft.sizes = z; paintIngs(); }
-    else if (ing) { const l = draft.lines[+ing.dataset.l]; if (el.classList.contains('li')) l.item = el.value; else { const v = C.toNum(el.value); l.q[+d.s] = v; if (v == null) el.value = ''; } }
+    else if (ing) { const l = draft.lines[+ing.dataset.l]; if (el.classList.contains('li')) l.item = el.value; else { const v = amount(el.value, item(l.item).unit); l.q[+d.s] = v; el.value = v == null ? '' : v; } }
   });
   document.addEventListener('keydown', e => {       // Enter moves down the column
     const t = e.target.dataset, sel = t.f ? `[data-f="${t.f}"]` : t.sold ? '[data-sold]' : null; if (e.key !== 'Enter' || !sel) return; e.preventDefault();
@@ -471,17 +538,20 @@
   }
   async function restore(f) {
     let s = null; try { s = f && JSON.parse(await f.text()); } catch (e) { console.error(e); }
-    if (!s || s.v !== 2 || !['items', 'recipes', 'branches'].every(k => Array.isArray(s[k])) || !s.days) return toast("That file isn't a backup of this version of Branch Stock.");
+    if (!s || s.v !== 2 || !['items', 'recipes', 'branches'].every(k => Array.isArray(s[k])) || !s.days) return toast("That isn't a file exported from Branch Stock.");
     if (![...s.items, ...s.recipes, ...s.branches].every(x => /^[\w-]+$/.test(x.id))) return toast('That backup is damaged.');
-    ask('Replace everything with this backup?', `It has ${plural(s.branches.length, 'branch', 'branches')} and ${plural(Object.values(s.days).reduce((n, d) => n + Object.keys(d).length, 0), 'day')}. What is in the app now is lost.`, 'Restore backup', () => { S = { aliases: {}, ...s }; if (!S.branches.some(b => b.id === S.branch)) S.branch = null; save(); location.hash = '#/'; render(); toast('Backup restored.'); });
+    ask('Import this file?', `It has ${plural(s.branches.length, 'branch', 'branches')} and ${plural(Object.values(s.days).reduce((n, d) => n + Object.keys(d).length, 0), 'day')}. It replaces what is in the app now.`, 'Import', async () => { if (S.branches.length) await putCopy('Before importing a file'); S = { aliases: {}, ...s }; if (!S.branches.some(b => b.id === S.branch)) S.branch = null; save(); location.hash = '#/'; render(); toast('Imported. Everything is back.'); });
   }
 
+  async function putCopy(label) {
+    try { copies = [{ label, date: today(), state: JSON.parse(JSON.stringify(S)) }, ...copies].slice(0, 5); await store('readwrite', s => s.put(copies, 'copies')); return true; }
+    catch (e) { console.error(e); return false; }
+  }
   // The first start of a new version puts aside a copy of everything, before the new version changes anything
   async function keepCopy() {
     try {
       copies = (await store('readonly', s => s.get('copies'))) || []; if (await store('readonly', s => s.get('version')) === VERSION) return;
-      copies = [{ version: VERSION, date: today(), state: JSON.parse(JSON.stringify(S)) }, ...copies].slice(0, 3);
-      await store('readwrite', s => { s.put(copies, 'copies'); return s.put(VERSION, 'version'); });
+      if (await putCopy(`Before version ${VERSION}`)) await store('readwrite', s => s.put(VERSION, 'version'));
     } catch (e) { console.error(e); }
   }
 

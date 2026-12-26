@@ -14,7 +14,7 @@
   }
 
   // An amount the way it is written on the count sheet, in the item's own unit:
-  // "250+44" 294, "2kg" 2000 (g items), "1.5 ltr" 1500 (ml items), "half" 0.5, a dash 0.
+  // "250+44" 294, "10x12-5" 115, "(2+1)*10" 30, "2kg" 2000 (g items), "1.5 ltr" 1500 (ml items), "half" 0.5, a dash 0.
   // null when it can't be turned into that unit ("1 bot" of something counted in grams).
   const MEASURE = { kg: ['g', 1000], kgs: ['g', 1000], g: ['g', 1], gm: ['g', 1], gms: ['g', 1], gn: ['g', 1], l: ['ml', 1000], lt: ['ml', 1000], ltr: ['ml', 1000], ltrs: ['ml', 1000], litre: ['ml', 1000], liter: ['ml', 1000], ml: ['ml', 1], pc: ['pcs', 1], pcs: ['pcs', 1], piece: ['pcs', 1], pieces: ['pcs', 1] };
   function amountIn(text, unit) {
@@ -22,16 +22,23 @@
     const t = String(text == null ? '' : text).toLowerCase().replace(/,/g, '').trim();
     if (!t) return null;
     if (/^[-–—_]+$/.test(t) || /^(nil|none|no)$/.test(t)) return 0;
-    let sum = 0;
-    for (const part of t.split('+')) {
-      const m = part.trim().match(/^(half|½|\d*\.?\d+)\s*([a-z]*)\.?$/);
-      if (!m) return null;
-      const n = /half|½/.test(m[1]) ? 0.5 : Number(m[1]), u = m[2] && MEASURE[m[2]];
+    // a small calculator: + - x / and brackets, multiplying before adding
+    const x = t.replace(/×/g, '*').replace(/÷/g, '/').replace(/[−–—]/g, '-').replace(/([\d.)½a-wyz])\s*x\s*(?=[\d.(½])/g, '$1*');
+    const re = /\s*(?:(half|½|\d+\.?\d*|\.\d+)\s*([a-z]*)\.?|([-+*/()]))\s*/y, toks = [];
+    while (re.lastIndex < x.length) {
+      const m = re.exec(x); if (!m) return null;
+      if (m[3]) { toks.push(m[3]); continue; }
+      const half = /half|½/.test(m[1]), u = m[2] && MEASURE[m[2]];
       if (m[2] && (!u || u[0] !== unit)) return null;
-      if (!m[2] && n === 0.5 && isNaN(m[1]) && unit !== 'pcs') return null;
-      sum += n * (u ? u[1] : 1);
+      if (!m[2] && half && unit !== 'pcs') return null;
+      toks.push((half ? 0.5 : Number(m[1])) * (u ? u[1] : 1));
     }
-    return round(sum);
+    let i = 0;
+    const one = () => { const k = toks[i++]; if (k === '(') { const v = sum(); return toks[i++] === ')' ? v : NaN; } return typeof k === 'number' ? k : NaN; };
+    const many = () => { let v = one(); while (toks[i] === '*' || toks[i] === '/') v = toks[i++] === '*' ? v * one() : v / one(); return v; };
+    const sum = () => { let v = many(); while (toks[i] === '+' || toks[i] === '-') v = toks[i++] === '+' ? v + many() : v - many(); return v; };
+    const v = sum();
+    return i === toks.length && isFinite(v) ? round(v) : null;
   }
 
   /* ---------- recipe tracker ---------- */
@@ -340,6 +347,16 @@
     return out;
   }
 
+  // What rejected things take off the stock: whole dishes through their recipe, stock items as they are
+  function wasted(state, rejected) {
+    const list = rejected || [], out = usage(state, list.filter(x => x.recipe));
+    for (const x of list.filter(x => x.item)) {
+      const o = out[x.item] || (out[x.item] = { qty: 0, from: [] }), i = state.items.find(y => y.id === x.item);
+      o.qty = round(o.qty + x.qty); o.from.push({ name: i ? i.name : x.item, size: '', sold: x.qty, each: 1, qty: x.qty });
+    }
+    return out;
+  }
+
   // The report's lines -> what sold, plus the questions only a person can answer.
   // Answers are kept in state.aliases, so each question is asked once.
   function resolve(state, lines) {
@@ -366,22 +383,40 @@
     return d && !counted(days[d]) ? d : null;
   }
   const counted = day => !!day.left && Object.keys(day.left).length > 0;
-  // available + new - used = closing, for every item on the list
-  function calculate(state, day) {
-    const u = usage(state, day.sales), closing = {}, used = {};
-    for (const i of listed(state)) {
-      const q = u[i.id] ? u[i.id].qty : 0;
-      if (q) used[i.id] = q;
-      closing[i.id] = round((day.avail[i.id] || 0) + (day.add[i.id] || 0) - q);
-    }
-    return { closing, used };
+  const begun = x => !!(x.closing || x.opened);
+  // The actual remaining of the last day worked on is what is available on `date`
+  function carry(state, branch, date) {
+    const days = state.days[branch] || {}, d = Object.keys(days).filter(x => x < date && begun(days[x])).sort().pop();
+    return d && counted(days[d]) ? { date: d, left: days[d].left } : null;
   }
-  // One row per item, ready for the screen and for Excel. closing = what should remain, left = what was really there, gap = left - closing. Each day stands alone.
+  // An actual remaining was corrected after the next day had started: amounts that were filled in from it follow.
+  // Amounts typed by hand stay. Returns the day that changed, or null.
+  function follow(state, branch, date) {
+    const days = state.days[branch] || {}, d = Object.keys(days).filter(x => x > date && begun(days[x])).sort()[0], left = (days[date] || {}).left || {};
+    if (!d || !days[d].auto) return null;
+    const ids = Object.keys(days[d].auto).filter(id => isNum(left[id]) && days[d].avail[id] !== left[id]);
+    ids.forEach(id => { days[d].avail[id] = left[id]; });
+    return ids.length ? d : null;
+  }
+  // available + new - used - rejected = closing, for every item on the list
+  function calculate(state, day) {
+    const u = usage(state, day.sales), w = wasted(state, day.rejected), closing = {}, used = {}, rej = {};
+    for (const i of listed(state)) {
+      const q = u[i.id] ? u[i.id].qty : 0, x = w[i.id] ? w[i.id].qty : 0;
+      if (q) used[i.id] = q;
+      if (x) rej[i.id] = x;
+      closing[i.id] = round((day.avail[i.id] || 0) + (day.add[i.id] || 0) - q - x);
+    }
+    return { closing, used, rej };
+  }
+  // One row per item, ready for the screen and for Excel. out = used + rejected, closing = what should remain,
+  // left = what was really there, gap = left - closing.
   function table(state, branch, date) {
-    const day = (state.days[branch] || {})[date] || {}, n = (o, id) => (o && isNum(o[id]) ? o[id] : null);
+    const day = (state.days[branch] || {})[date] || {}, n = (o, id) => (o && isNum(o[id]) ? o[id] : null), from = begun(day) ? null : carry(state, branch, date);
     return listed(state).map(item => {
-      const id = item.id, avail = n(day.avail, id), add = n(day.add, id), closing = n(day.closing, id), left = n(day.left, id);
-      return { item, avail, add, total: avail == null && add == null ? null : round((avail || 0) + (add || 0)), used: n(day.used, id) || 0, closing, left, gap: left != null && closing != null ? round(left - closing) : null };
+      const id = item.id, typed = n(day.avail, id), auto = typed == null && from ? n(from.left, id) : null, avail = typed == null ? auto : typed;
+      const add = n(day.add, id), closing = n(day.closing, id), left = n(day.left, id), used = n(day.used, id) || 0, rejected = n(day.rej, id) || 0;
+      return { item, avail, auto: auto != null, add, total: avail == null && add == null ? null : round((avail || 0) + (add || 0)), used, rejected, out: round(used + rejected), closing, left, gap: left != null && closing != null ? round(left - closing) : null };
     });
   }
 
@@ -395,6 +430,6 @@
     return { version: a.join('.'), url: apk.browser_download_url, sha256: String(apk.digest || '').replace(/^sha256:/, ''), notes: String(release.body || '').split(/\r?\n/).map(l => l.replace(/^\s*[-*#]+\s*/, '').trim()).filter(Boolean).slice(0, 12) };
   }
 
-  const api = { newer, norm, toNum, round, slug, amountIn, isTracker, parseTracker, mergeRecipes, isStock, findColumns, describe, parseSales, salesMeta, splitExtras, makeMatcher, usage, resolve, addSale, listed, pending, counted, calculate, table };
+  const api = { newer, norm, toNum, round, slug, amountIn, isTracker, parseTracker, mergeRecipes, isStock, findColumns, describe, parseSales, salesMeta, splitExtras, makeMatcher, usage, wasted, resolve, addSale, listed, pending, counted, carry, follow, calculate, table };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Core = api;
 })(typeof self !== 'undefined' ? self : this);
