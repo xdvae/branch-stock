@@ -21,6 +21,10 @@ Data is stored in the browser (IndexedDB) on that device only. Settings has back
 
 The signing key is in the repository secrets `KEYSTORE_BASE64` and `KEYSTORE_PASSWORD`. Keep your own copy: without the same key, phones refuse updates and the app has to be reinstalled, losing its data.
 
+## Her data and updates
+
+An update never touches saved menus, items, branches or days. `test/upgrade.py` fills every published version and opens the new one on top; if anything differs, nothing is published. The app also keeps a copy of everything from before each of the last three updates (Settings, Backup). Changes to `js/seed.js` only reach new installs.
+
 ## Rules worth knowing
 
 - What should remain is saved as it was calculated. Editing a recipe later does not change past days; the day offers "Calculate again".

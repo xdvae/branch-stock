@@ -19,7 +19,7 @@
     return new Promise((ok, no) => { const t = d.transaction('kv', mode), q = f(t.objectStore('kv')); t.oncomplete = () => ok(q.result); t.onerror = t.onabort = () => no(t.error); });
   };
   const KEY = 'state-2', other = 'BroadcastChannel' in window ? new BroadcastChannel('branch-stock') : null;
-  let S;
+  let S, copies = [];
   async function save() {
     try { await store('readwrite', s => s.put(S, KEY)); if (other) other.postMessage(1); }
     catch (e) { console.error(e); toast('Could not save on this device. Download a backup from Settings now.'); }
@@ -54,6 +54,7 @@
   const reached = d => { const x = peek(d); return x.closing ? 3 : x.opened ? 2 : 1; };
 
   function render() {
+    if (!S) return;
     const act = document.activeElement, key = act && act.dataset ? act.dataset.k : null, r = route();
     if ((r.page === 'day' || r.page === 'history') && !S.branches.some(b => b.id === S.branch)) { location.replace('#/'); return; }
     topBar(r.page);
@@ -206,7 +207,8 @@
   function settingsPage() {
     main.innerHTML = `<h1 class="vh">Settings</h1>
       <section><h2>App updates</h2><div class="card" style="margin-top:12px" id="updates">${updateCard()}</div></section>
-      <section class="block"><h2>Backup</h2><div class="card" style="margin-top:12px"><p>Everything saves by itself, on this device only. Download a backup every week.</p><div class="row" style="margin-top:14px"><button class="btn main" data-a="backup">Download backup</button><button class="btn" data-a="restore">Restore a backup</button><span class="soft">${S.lastBackup ? `Last one: ${short(S.lastBackup)}` : 'None yet'}</span></div></div></section>
+      <section class="block"><h2>Backup</h2><div class="card" style="margin-top:12px"><p>Everything saves by itself, on this device only. Download a backup every week.</p><div class="row" style="margin-top:14px"><button class="btn main" data-a="backup">Download backup</button><button class="btn" data-a="restore">Restore a backup</button><span class="soft">${S.lastBackup ? `Last one: ${short(S.lastBackup)}` : 'None yet'}</span></div>
+        ${copies.length ? `<details style="margin-top:16px"><summary>Copies made before each update</summary>${copies.map((c, n) => `<div class="row" style="margin-top:10px"><span>Before version ${esc(c.version)}, ${short(c.date)}</span><button class="link push" data-copy="${n}">Go back to this</button></div>`).join('')}</details>` : ''}</div></section>
       <section class="block"><h2>Branches</h2><div class="sheet"><ul class="list">${S.branches.map(b => `<li class="row"><b>${esc(b.name)}</b><button class="link push" data-ren="${b.id}">Rename</button><button class="link danger" data-delb="${b.id}">Delete</button></li>`).join('') || '<li class="soft">No branches yet.</li>'}</ul></div><p style="margin-top:12px"><button class="btn" data-a="add-branch">Add a branch</button></p></section>
       <section class="block"><h2>Items to count every day</h2><div class="sheet"><ul class="list">${S.items.map(i => `<li class="row"><label class="row" style="flex:1"><input type="checkbox" data-on="${i.id}" data-k="on-${i.id}" ${i.off ? '' : 'checked'} style="width:22px;min-height:22px;accent-color:var(--green)"> <span>${esc(i.name)} <span class="unit">${esc(i.unit)}</span></span></label><button class="link" data-itemedit="${i.id}" aria-label="Edit ${esc(i.name)}">Edit</button></li>`).join('')}</ul></div><p style="margin-top:12px"><button class="btn" data-a="new-item">Add an item</button></p></section>
       <section class="block"><h2>Menu file and remembered answers</h2><div class="card row"><button class="btn" data-a="menu-file">Update menu from her tracker file</button><button class="btn" data-a="forget">Ask me the report questions again</button></div></section>`;
@@ -416,6 +418,7 @@
     else if (d.share) { native.share(d.share); } else if (d.openfile) { native.open(d.openfile); }
     else if (d.dishedit) editDish(d.dishedit); else if (d.itemedit) editItem(d.itemedit);
     else if (d.accept) { const r = recipe(d.accept); r.uses = r.check.uses; r.sizes = r.check.sizes; if (!r.uses.flat().length) r.fine = true; delete r.check; if (route().page === 'day' && peek(ui.date).closing) finish(ui.date); save(); render(); }
+    else if (d.copy) { const c = copies[+d.copy]; ask('Go back to this copy?', `The menu, items and days become what they were before version ${esc(c.version)} (${short(c.date)}). Anything entered after that is lost, so download a backup first.`, 'Go back to it', () => { S = JSON.parse(JSON.stringify(c.state)); S.aliases = { ...SEED.aliases, ...S.aliases }; save(); location.hash = '#/'; render(); toast('Done.'); }); }
     else if (d.keep) { delete recipe(d.keep).check; save(); render(); }
     else if (d.delline) { draft.lines.splice(+d.delline, 1); paintIngs(); }
     else if (d.ren) { const b = S.branches.find(x => x.id === d.ren); askName('Rename branch', b.name, 'Save', v => { b.name = v; save(); render(); }); }
@@ -473,6 +476,15 @@
     ask('Replace everything with this backup?', `It has ${plural(s.branches.length, 'branch', 'branches')} and ${plural(Object.values(s.days).reduce((n, d) => n + Object.keys(d).length, 0), 'day')}. What is in the app now is lost.`, 'Restore backup', () => { S = { aliases: {}, ...s }; if (!S.branches.some(b => b.id === S.branch)) S.branch = null; save(); location.hash = '#/'; render(); toast('Backup restored.'); });
   }
 
+  // The first start of a new version puts aside a copy of everything, before the new version changes anything
+  async function keepCopy() {
+    try {
+      copies = (await store('readonly', s => s.get('copies'))) || []; if (await store('readonly', s => s.get('version')) === VERSION) return;
+      copies = [{ version: VERSION, date: today(), state: JSON.parse(JSON.stringify(S)) }, ...copies].slice(0, 3);
+      await store('readwrite', s => { s.put(copies, 'copies'); return s.put(VERSION, 'version'); });
+    } catch (e) { console.error(e); }
+  }
+
   // Dishes corrected in the earlier version of the app carry over; its test days do not
   async function keepOldMenu() {
     let old; try { old = await store('readonly', s => s.get('state')); } catch (e) { return; }
@@ -486,8 +498,11 @@
   }
 
   (async () => {
-    try { S = await store('readonly', s => s.get(KEY)); } catch (e) { console.error(e); toast("This browser won't let the app save. Use Chrome, not a private window."); }
-    if (!S) { S = JSON.parse(JSON.stringify(SEED)); await keepOldMenu(); await save(); }
+    // Only a phone that answers "nothing saved yet" gets the starting menu. If reading fails, nothing is ever written over.
+    let read = false;
+    for (let n = 0; n < 4 && !read; n++) { try { S = await store('readonly', s => s.get(KEY)); read = true; } catch (e) { console.error(e); await new Promise(r => setTimeout(r, 400)); } }
+    if (!read) { main.innerHTML = '<div class="note bad" style="margin-top:22px"><h3 class="red">Could not open the saved data</h3><p>Nothing was changed. Close the app and open it again. If this stays, restart the phone. Do not uninstall the app, that deletes the data.</p></div>'; return; }
+    if (S) await keepCopy(); else { S = JSON.parse(JSON.stringify(SEED)); await keepOldMenu(); await save(); await store('readwrite', s => s.put(VERSION, 'version')); }
     S.aliases = { ...SEED.aliases, ...S.aliases };      // dish names learned in newer versions
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     render();

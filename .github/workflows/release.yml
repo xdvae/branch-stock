@@ -16,6 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0, fetch-tags: true }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - uses: actions/setup-java@v4
@@ -23,6 +24,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: 8.10.2 }
       - run: npm test && npm run build
+      - name: Data from every published version survives this one
+        run: pip install playwright && playwright install --with-deps chromium && python3 test/upgrade.py
       - run: cd android && gradle --no-daemon assembleDebug lintVitalRelease
       - name: Let the emulator use the hardware
         run: |
